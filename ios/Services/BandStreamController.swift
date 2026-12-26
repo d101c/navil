@@ -35,8 +35,17 @@ final class BandStreamController {
 
     func run() async {
         while !Task.isCancelled {
+            let sentLocation = navEngine.userLocation
             await tick()
-            try? await Task.sleep(nanoseconds: NavilConstants.streamIntervalNanoseconds)
+            await waitForNextFix(after: sentLocation)
+        }
+    }
+
+    /// A new GPS fix is sent at once; the interval only paces the loop while the position is unchanged.
+    private func waitForNextFix(after location: CLLocation?) async {
+        let deadline = Date().addingTimeInterval(Double(NavilConstants.streamIntervalNanoseconds) / 1_000_000_000)
+        while !Task.isCancelled, navEngine.userLocation === location, Date() < deadline {
+            try? await Task.sleep(nanoseconds: 100_000_000)
         }
     }
 

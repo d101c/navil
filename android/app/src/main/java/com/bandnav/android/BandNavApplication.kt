@@ -22,6 +22,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -252,7 +254,10 @@ class BandNavApplication : Application() {
                     _latestDarkMap.value = null
                 }
 
-                delay(BandConstants.STREAM_INTERVAL_MS)
+                // A new GPS fix is sent at once; the interval only paces the loop while the position is unchanged.
+                withTimeoutOrNull(BandConstants.STREAM_INTERVAL_MS) {
+                    navigationRepository.state.first { it.location != state.location }
+                }
             }
         }
     }
