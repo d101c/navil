@@ -40,58 +40,76 @@ enum MapFrameRenderer {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1.0
         format.opaque = true
-        let baseImg = UIGraphicsImageRenderer(size: drawSize, format: format).image { ctx in
-            let cg = ctx.cgContext
-            snapshot.image.draw(in: CGRect(origin: .zero, size: snapshotSize))
-            if let poly = route?.polyline, poly.pointCount >= 2 {
-                let pts = poly.points()
-                let path = UIBezierPath()
-                for i in 0..<poly.pointCount {
-                    let p = snapshot.point(for: pts[i].coordinate)
-                    if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
-                }
-                path.lineJoinStyle = .round
-                path.lineCapStyle = .round
-                cg.setStrokeColor(UIColor(red: 15/255, green: 118/255, blue: 110/255, alpha: 0.47).cgColor)
-                cg.setLineWidth(14)
-                cg.addPath(path.cgPath); cg.strokePath()
-                cg.setStrokeColor(UIColor(red: 20/255, green: 184/255, blue: 166/255, alpha: 1.0).cgColor)
-                cg.setLineWidth(8)
-                cg.addPath(path.cgPath); cg.strokePath()
-                cg.setStrokeColor(UIColor(red: 204/255, green: 251/255, blue: 241/255, alpha: 0.88).cgColor)
-                cg.setLineWidth(3)
-                cg.addPath(path.cgPath); cg.strokePath()
-                let screen = (0..<poly.pointCount).map { snapshot.point(for: pts[$0].coordinate) }
-                drawTurnArrows(cg, along: screen, rider: puck)
-            }
-            // Subtle dark vignettes for high turn-arrow contrast
-            let colors = [UIColor(red: 9/255, green: 9/255, blue: 11/255, alpha: 0.65).cgColor, UIColor.clear.cgColor] as CFArray
-            if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
-                cg.drawLinearGradient(grad, start: .zero, end: CGPoint(x: 0, y: 54), options: [])
-                cg.drawLinearGradient(grad, start: CGPoint(x: 0, y: drawSize.height), end: CGPoint(x: 0, y: drawSize.height - 60), options: [])
-            }
-            drawRider(cg, at: puck)
-        }
+        // A wide-colour profile would add hundreds of bytes to every frame.
+        format.preferredRange = .standard
 
-        let finalImg: UIImage
-        if landscape {
+        func compose(_ map: UIImage) -> UIImage {
+            let baseImg = UIGraphicsImageRenderer(size: drawSize, format: format).image { ctx in
+                let cg = ctx.cgContext
+                map.draw(in: CGRect(origin: .zero, size: snapshotSize))
+                if let poly = route?.polyline, poly.pointCount >= 2 {
+                    let pts = poly.points()
+                    let path = UIBezierPath()
+                    for i in 0..<poly.pointCount {
+                        let p = snapshot.point(for: pts[i].coordinate)
+                        if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
+                    }
+                    path.lineJoinStyle = .round
+                    path.lineCapStyle = .round
+                    cg.setStrokeColor(UIColor(red: 15/255, green: 118/255, blue: 110/255, alpha: 0.47).cgColor)
+                    cg.setLineWidth(14)
+                    cg.addPath(path.cgPath); cg.strokePath()
+                    cg.setStrokeColor(UIColor(red: 20/255, green: 184/255, blue: 166/255, alpha: 1.0).cgColor)
+                    cg.setLineWidth(8)
+                    cg.addPath(path.cgPath); cg.strokePath()
+                    cg.setStrokeColor(UIColor(red: 204/255, green: 251/255, blue: 241/255, alpha: 0.88).cgColor)
+                    cg.setLineWidth(3)
+                    cg.addPath(path.cgPath); cg.strokePath()
+                    let screen = (0..<poly.pointCount).map { snapshot.point(for: pts[$0].coordinate) }
+                    drawTurnArrows(cg, along: screen, rider: puck)
+                }
+                // Subtle dark vignettes for high turn-arrow contrast
+                let colors = [UIColor(red: 9/255, green: 9/255, blue: 11/255, alpha: 0.65).cgColor, UIColor.clear.cgColor] as CFArray
+                if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
+                    cg.drawLinearGradient(grad, start: .zero, end: CGPoint(x: 0, y: 54), options: [])
+                    cg.drawLinearGradient(grad, start: CGPoint(x: 0, y: drawSize.height), end: CGPoint(x: 0, y: drawSize.height - 60), options: [])
+                }
+                drawRider(cg, at: puck)
+            }
+
+            guard landscape else { return baseImg }
             let outSize = CGSize(width: drawSize.height, height: drawSize.width)
-            finalImg = UIGraphicsImageRenderer(size: outSize, format: format).image { ctx in
+            return UIGraphicsImageRenderer(size: outSize, format: format).image { ctx in
                 let cg = ctx.cgContext
                 cg.translateBy(x: outSize.width / 2, y: outSize.height / 2)
                 cg.rotate(by: .pi / 2)
                 baseImg.draw(at: CGPoint(x: -drawSize.width / 2, y: -drawSize.height / 2))
             }
-        } else {
-            finalImg = baseImg
         }
-        var quality = jpegQuality
-        var jpeg = finalImg.jpegData(compressionQuality: quality)
-        while let data = jpeg, data.count > NavilConstants.mapMaxBytes, quality > 0.05 {
-            quality -= 0.07
-            jpeg = finalImg.jpegData(compressionQuality: quality)
+
+        // Quality alone bottoms out above the byte budget, so soften the base map (never the route) until it fits.
+        var smallest: Data?
+        for detail in [1.0, 0.6, 0.4, 0.25] as [CGFloat] {
+            let map: UIImage
+            if detail < 1 {
+                let size = CGSize(width: snapshotSize.width * detail, height: snapshotSize.height * detail)
+                map = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+                    snapshot.image.draw(in: CGRect(origin: .zero, size: size))
+                }
+            } else {
+                map = snapshot.image
+            }
+            let image = compose(map)
+            var quality = jpegQuality
+            var jpeg = image.jpegData(compressionQuality: quality)
+            while let data = jpeg, data.count > NavilConstants.mapMaxBytes, quality > 0.05 {
+                quality -= 0.07
+                jpeg = image.jpegData(compressionQuality: quality)
+            }
+            smallest = jpeg
+            if let data = jpeg, data.count <= NavilConstants.mapMaxBytes { break }
         }
-        return jpeg
+        return smallest
     }
 
     /// A cancelled snapshotter may never call back, so the timeout resumes the caller itself.
