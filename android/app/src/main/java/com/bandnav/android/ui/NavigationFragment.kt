@@ -8,6 +8,9 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.ArrayAdapter
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
@@ -15,6 +18,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.bandnav.android.BandNavApplication
 import com.bandnav.android.R
+import com.bandnav.android.data.SavedPlacesModel
 import com.bandnav.android.databinding.FragmentNavigationBinding
 import com.bandnav.android.databinding.SheetBandPreviewBinding
 import com.bandnav.android.model.GeoCoord
@@ -46,6 +50,8 @@ class NavigationFragment : Fragment() {
     private var routeOverlay: Polyline? = null
     private var markersOverlay: RouteMarkersOverlay? = null
     private var centeredOnce = false
+    private var pendingAddStop = false
+    private var defaultSearchHint: CharSequence? = null
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -72,6 +78,7 @@ class NavigationFragment : Fragment() {
     }
 
     private fun setupListeners() {
+        defaultSearchHint = binding.searchInput.hint
         binding.searchButton.setOnClickListener { runSearch() }
         binding.searchInput.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_SEARCH) {
@@ -83,10 +90,32 @@ class NavigationFragment : Fragment() {
         }
         binding.resultsList.setOnItemClickListener { _, _, position, _ ->
             val place = currentPlaces.getOrNull(position) ?: return@setOnItemClickListener
-            binding.searchInput.setText(place.name)
-            viewLifecycleOwner.lifecycleScope.launch {
-                app.navigationRepository.startRouteTo(place)
+            onSearchResultPicked(place)
+        }
+        binding.resultsList.setOnItemLongClickListener { _, _, position, _ ->
+            val place = currentPlaces.getOrNull(position) ?: return@setOnItemLongClickListener false
+            if (app.navigationRepository.state.value.activeDestination != null) {
+                addStopPlace(place)
+                true
+            } else {
+                false
             }
+        }
+        binding.homeChip.setOnClickListener { onSlotChipClick(isHome = true) }
+        binding.homeChip.setOnLongClickListener { onSlotChipLongClick(isHome = true); true }
+        binding.workChip.setOnClickListener { onSlotChipClick(isHome = false) }
+        binding.workChip.setOnLongClickListener { onSlotChipLongClick(isHome = false); true }
+        binding.favoritesChip.setOnClickListener { showFavoritesDialog() }
+        binding.recentChip.setOnClickListener { showRecentsDialog() }
+        binding.addStopChip.setOnClickListener {
+            pendingAddStop = true
+            binding.searchInput.text?.clear()
+            binding.searchInput.hint = "Search stop to add..."
+            binding.searchInput.requestFocus()
+        }
+        binding.savePlaceButton.setOnClickListener {
+            val dest = app.navigationRepository.state.value.activeDestination ?: return@setOnClickListener
+            app.navigationRepository.savedPlacesStore.toggleFavorite(dest)
         }
         modeButtons().forEach { (mode, button) ->
             button.setOnClickListener { selectTravelMode(mode) }
@@ -182,6 +211,11 @@ class NavigationFragment : Fragment() {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
                     navRepo.state.collect { state -> renderState(state) }
+                }
+                launch {
+                    navRepo.savedPlacesStore.state.collect { saved ->
+                        renderSavedPlaces(saved, navRepo.state.value)
+                    }
                 }
                 launch {
                     navRepo.isSimulating.collect { active ->
@@ -312,7 +346,212 @@ class NavigationFragment : Fragment() {
             binding.stopButton.visibility = View.GONE
         }
 
+        renderSavedPlaces(app.navigationRepository.savedPlacesStore.state.value, state)
+        renderViaStops(state)
+        binding.addStopChip.visibility =
+            if ((state.activeDestination != null && state.isNavigating) || state.viaPoints.isNotEmpty()) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
+
         updateRouteOverlay(state)
+    }
+
+    private fun onSearchResultPicked(place: PlaceResult) {
+        if (pendingAddStop) {
+            pendingAddStop = false
+            binding.searchInput.hint = defaultSearchHint
+            addStopPlace(place)
+            return
+        }
+        val hasActiveDest = app.navigationRepository.state.value.activeDestination != null
+        if (!hasActiveDest) {
+            routeToPlace(place)
+            return
+        }
+        AlertDialog.Builder(requireContext())
+            .setTitle(place.name)
+            .setItems(arrayOf("Route here", "Add as stop")) { _, which ->
+                if (which == 0) routeToPlace(place) else addStopPlace(place)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun routeToPlace(place: PlaceResult) {
+        pendingAddStop = false
+        binding.searchInput.hint = defaultSearchHint
+        binding.searchInput.setText(place.name)
+        viewLifecycleOwner.lifecycleScope.launch {
+            app.navigationRepository.startRouteTo(place)
+        }
+    }
+
+    private fun addStopPlace(place: PlaceResult) {
+        binding.searchInput.text?.clear()
+        app.appScope.launch {
+            app.navigationRepository.addViaStop(place)
+        }
+    }
+
+    private fun onSlotChipClick(isHome: Boolean) {
+        val label = if (isHome) "Home" else "Work"
+        val saved = app.navigationRepository.savedPlacesStore.state.value
+        val existing = if (isHome) saved.home else saved.work
+        if (existing != null) {
+            routeToPlace(existing)
+            return
+        }
+        showAssignSlotDialog(label = label, isHome = isHome, hasExisting = false)
+    }
+
+    private fun onSlotChipLongClick(isHome: Boolean) {
+        val label = if (isHome) "Home" else "Work"
+        val saved = app.navigationRepository.savedPlacesStore.state.value
+        val existing = if (isHome) saved.home else saved.work
+        showAssignSlotDialog(label = label, isHome = isHome, hasExisting = existing != null)
+    }
+
+    private fun showAssignSlotDialog(label: String, isHome: Boolean, hasExisting: Boolean) {
+        val navState = app.navigationRepository.state.value
+        val store = app.navigationRepository.savedPlacesStore
+        val options = mutableListOf<Pair<String, () -> Unit>>()
+        navState.activeDestination?.let { dest ->
+            options += "Save active destination (${dest.name})" to {
+                if (isHome) store.setHome(dest) else store.setWork(dest)
+            }
+        }
+        navState.location?.let { loc ->
+            val current = PlaceResult(label, "Saved from current location", loc)
+            options += "Save current location" to {
+                if (isHome) store.setHome(current) else store.setWork(current)
+            }
+        }
+        options += "Search place" to {
+            binding.searchInput.requestFocus()
+        }
+        if (hasExisting) {
+            options += "Clear $label" to {
+                if (isHome) store.setHome(null) else store.setWork(null)
+            }
+        }
+        AlertDialog.Builder(requireContext())
+            .setTitle(if (hasExisting) "Edit $label" else "Set $label")
+            .setItems(options.map { it.first }.toTypedArray()) { _, which ->
+                options[which].second()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showFavoritesDialog() {
+        val store = app.navigationRepository.savedPlacesStore
+        val favorites = store.state.value.favorites
+        if (favorites.isEmpty()) {
+            AlertDialog.Builder(requireContext())
+                .setTitle("Favorites")
+                .setMessage("No favorite places yet. Tap Save while navigating to add one.")
+                .setPositiveButton("OK", null)
+                .show()
+            return
+        }
+        val labels = favorites.map { "${it.name} · ${it.subtitle}" }.toTypedArray()
+        AlertDialog.Builder(requireContext())
+            .setTitle("Favorites")
+            .setItems(labels) { _, which -> routeToPlace(favorites[which]) }
+            .setNeutralButton("Remove...") { _, _ ->
+                AlertDialog.Builder(requireContext())
+                    .setTitle("Remove favorite")
+                    .setItems(favorites.map { it.name }.toTypedArray()) { _, which ->
+                        store.removeFavorite(favorites[which])
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showRecentsDialog() {
+        val store = app.navigationRepository.savedPlacesStore
+        val recents = store.state.value.recents
+        if (recents.isEmpty()) {
+            AlertDialog.Builder(requireContext())
+                .setTitle("Recent")
+                .setMessage("No recent destinations yet.")
+                .setPositiveButton("OK", null)
+                .show()
+            return
+        }
+        val labels = recents.map { "${it.name} · ${it.subtitle}" }.toTypedArray()
+        AlertDialog.Builder(requireContext())
+            .setTitle("Recent")
+            .setItems(labels) { _, which -> routeToPlace(recents[which]) }
+            .setNeutralButton("Clear") { _, _ -> store.clearRecents() }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun renderSavedPlaces(saved: SavedPlacesModel, state: NavUiState) {
+        val b = _binding ?: return
+        val ink = ContextCompat.getColor(requireContext(), R.color.navil_ink)
+        b.homeChip.text = if (saved.home != null) "Home ✓" else "Home"
+        b.workChip.text = if (saved.work != null) "Work ✓" else "Work"
+        b.favoritesChip.text = if (saved.favorites.isNotEmpty()) {
+            "Favorites (${saved.favorites.size})"
+        } else {
+            "Favorites"
+        }
+        val dest = state.activeDestination
+        if (dest != null && state.isNavigating) {
+            val isFav = saved.isFavorite(dest)
+            b.savePlaceButton.visibility = View.VISIBLE
+            b.savePlaceButton.text = if (isFav) "Saved" else "Save"
+            b.savePlaceButton.setBackgroundResource(
+                if (isFav) R.drawable.bg_pill_teal else R.drawable.bg_pill_outline
+            )
+            b.savePlaceButton.setTextColor(if (isFav) Color.WHITE else ink)
+        } else {
+            b.savePlaceButton.visibility = View.GONE
+        }
+    }
+
+    private fun renderViaStops(state: NavUiState) {
+        val b = _binding ?: return
+        val container = b.viaStopsContainer
+        container.removeAllViews()
+        if (state.viaPoints.isEmpty()) {
+            b.viaStopsRow.visibility = View.GONE
+            return
+        }
+        b.viaStopsRow.visibility = View.VISIBLE
+        val density = resources.displayMetrics.density
+        val padH = (10 * density).toInt()
+        val padV = (5 * density).toInt()
+        val gap = (6 * density).toInt()
+        val ink = ContextCompat.getColor(requireContext(), R.color.navil_ink)
+        state.viaPoints.forEachIndexed { index, stop ->
+            val chip = TextView(requireContext()).apply {
+                text = "Stop ${index + 1} · ${stop.name} ×"
+                textSize = 11f
+                setTextColor(ink)
+                setBackgroundResource(R.drawable.bg_pill_outline)
+                setPadding(padH, padV, padH, padV)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    app.appScope.launch { app.navigationRepository.removeViaStop(index) }
+                }
+            }
+            val lp = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                if (index > 0) marginStart = gap
+            }
+            container.addView(chip, lp)
+        }
     }
 
     private fun updateRouteOverlay(state: NavUiState) {

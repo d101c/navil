@@ -84,7 +84,9 @@ data class NavUiState(
     val turnProgress: Int = -1,
     val isOffRoute: Boolean = false,
     val offRouteMeters: Int = 0,
-    val northUpLocked: Boolean = false
+    val northUpLocked: Boolean = false,
+    val viaPoints: List<PlaceResult> = emptyList(),
+    val activeDestination: PlaceResult? = null
 )
 
 data class BandDevice(

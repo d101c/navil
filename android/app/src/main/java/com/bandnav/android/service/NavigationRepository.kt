@@ -9,6 +9,7 @@ import android.os.Bundle
 import com.bandnav.android.BandConstants
 import com.bandnav.android.data.GeocodingService
 import com.bandnav.android.data.RoutingService
+import com.bandnav.android.data.SavedPlacesStore
 import com.bandnav.android.data.SharedPlaceResolver
 import com.bandnav.android.model.GeoCoord
 import com.bandnav.android.model.NavStep
@@ -39,6 +40,7 @@ class NavigationRepository(
     private val repoScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
     private val onLog: (String) -> Unit = {}
 ) {
+    val savedPlacesStore: SavedPlacesStore = SavedPlacesStore(context)
     private val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
     private val _state = MutableStateFlow(NavUiState(northUpLocked = preferences.northUpLocked))
     val state: StateFlow<NavUiState> = _state.asStateFlow()
@@ -52,6 +54,7 @@ class NavigationRepository(
         onCompassHeading(azimuthDeg)
     }
     private var activeDestination: PlaceResult? = null
+    private var currentViaPoints: List<PlaceResult> = emptyList()
     private var rerouteJob: Job? = null
     // Bumped on every new route request and on stop, so a slow response cannot overwrite a newer one.
     private var routeRequestId = 0
@@ -217,14 +220,25 @@ class NavigationRepository(
                 turnProgress = computeTurnProgress(step),
                 isOffRoute = false,
                 offRouteMeters = 0,
-                northUpLocked = preferences.northUpLocked
+                northUpLocked = preferences.northUpLocked,
+                viaPoints = currentViaPoints,
+                activeDestination = activeDestination
             )
         }
     }
 
-    private suspend fun requestRoute(origin: GeoCoord, destination: PlaceResult): RouteData =
+    private suspend fun requestRoute(
+        origin: GeoCoord,
+        destination: PlaceResult,
+        viaPoints: List<PlaceResult> = currentViaPoints
+    ): RouteData =
         routingService.calculateRoute(
-            origin, destination.coord, destination.name, preferences.travelMode, preferences.avoidTolls
+            origin = origin,
+            destination = destination.coord,
+            destinationName = destination.name,
+            mode = preferences.travelMode,
+            avoidTolls = preferences.avoidTolls,
+            viaPoints = viaPoints.map { it.coord }
         )
 
     suspend fun startRouteTo(place: PlaceResult) {
@@ -235,11 +249,13 @@ class NavigationRepository(
         }
         _state.update { it.copy(searchResults = emptyList(), errorMessage = null, isRerouting = false) }
         val requestId = ++routeRequestId
+        val stops = currentViaPoints
         runCatching {
-            requestRoute(origin, place)
+            requestRoute(origin, place, stops)
         }.onSuccess { route ->
             if (requestId != routeRequestId) return@onSuccess
             activeDestination = place
+            savedPlacesStore.recordRecent(place)
             offRouteTracker.resetAll()
             applyRoute(route, origin)
         }.onFailure { err ->
@@ -248,12 +264,33 @@ class NavigationRepository(
         }
     }
 
+    suspend fun addViaStop(place: PlaceResult) {
+        currentViaPoints = currentViaPoints + place
+        _state.update { it.copy(viaPoints = currentViaPoints, searchResults = emptyList()) }
+        recalculateActiveRoute()
+    }
+
+    suspend fun removeViaStop(index: Int) {
+        if (index !in currentViaPoints.indices) return
+        currentViaPoints = currentViaPoints.toMutableList().apply { removeAt(index) }
+        _state.update { it.copy(viaPoints = currentViaPoints) }
+        recalculateActiveRoute()
+    }
+
+    suspend fun clearViaStops() {
+        if (currentViaPoints.isEmpty()) return
+        currentViaPoints = emptyList()
+        _state.update { it.copy(viaPoints = emptyList()) }
+        recalculateActiveRoute()
+    }
+
     fun stopNavigation() {
         routeRequestId++
         stopSimulation()
         rerouteJob?.cancel()
         rerouteJob = null
         activeDestination = null
+        currentViaPoints = emptyList()
         offRouteTracker.resetAll()
         turnProgressPolicy.reset()
         stepIndex = 0
@@ -267,7 +304,9 @@ class NavigationRepository(
                 etaSeconds = 0.0,
                 turnProgress = -1,
                 isOffRoute = false,
-                offRouteMeters = 0
+                offRouteMeters = 0,
+                viaPoints = emptyList(),
+                activeDestination = null
             )
         }
     }
