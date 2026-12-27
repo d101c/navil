@@ -25,13 +25,13 @@ class DarkMapSyncPolicyTest {
 
     @Test
     fun skipsWhenNothingMeaningfulChanged() {
-        assertFalse(send(nowMs = 12_999L, heading = 14f, center = GeoCoord(-6.2089, 106.8456)))
+        assertFalse(send(nowMs = 12_999L, heading = 14f, center = GeoCoord(-6.20887, 106.8456)))
     }
 
     @Test
-    fun resendsAfterMoving25Meters() {
-        // 0.00025 deg of latitude is about 28 m.
-        assertTrue(send(center = GeoCoord(-6.20905, 106.8456)))
+    fun resendsAfterMoving10Meters() {
+        // 0.00011 deg of latitude is about 12 m.
+        assertTrue(send(center = GeoCoord(-6.20891, 106.8456)))
     }
 
     @Test

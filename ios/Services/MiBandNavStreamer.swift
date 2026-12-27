@@ -171,6 +171,6 @@ final class MiBandNavStreamer {
             }
         }
         try? await Task.sleep(nanoseconds: 60_000_000)
-        link.appendLog("Frame #\(id) sent (\(jpegData.count)B JPEG, \(total) chunks, \(String(format: "%.1f", Date().timeIntervalSince(started))) s)")
+        link.appendLog("Map #\(id): \(String(format: "%.1f", Date().timeIntervalSince(started))) s, \(jpegData.count)B, \(total) chunks")
     }
 }
