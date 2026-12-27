@@ -29,6 +29,20 @@ class MiBandSppClient(context: Context) {
     private val installer = MiBandRpkInstaller(transport, ::sendEncryptedProbe)
     private val streamer = MiBandNavStreamer(transport)
 
+    @Volatile var onBandCommand: ((String) -> Unit)? = null
+
+    init {
+        transport.onIncomingData = { payload ->
+            val keys = sessionKeys
+            if (keys != null && payload.opcode == MiWearProtocol.OP_ENCRYPTED) {
+                runCatching {
+                    val decoded = MiWearProtocol.aes128Ctr(keys.decKey, payload.payload)
+                    extractBandCommandAction(decoded)?.let { onBandCommand?.invoke(it) }
+                }
+            }
+        }
+    }
+
     private var sessionKeys: MiWearProtocol.SessionKeys? = null
     private val appFingerprints = mutableMapOf<String, ByteArray>()
     private val appDisplayNames = mutableMapOf<String, String>()
@@ -105,6 +119,9 @@ class MiBandSppClient(context: Context) {
         progress: Int = -1,
         sleep: Boolean = false,
         offRoute: Boolean = false,
+        unit: String = "km/h",
+        overspeed: Boolean = false,
+        arrowsOnly: Boolean = false,
         onLog: (String) -> Unit
     ): AuthReport = withContext(Dispatchers.IO) {
         val (keys, fp) = requireSessionAndFingerprint(packageName, onLog)
@@ -125,6 +142,9 @@ class MiBandSppClient(context: Context) {
                 progress = progress,
                 sleep = sleep,
                 offRoute = offRoute,
+                unit = unit,
+                overspeed = overspeed,
+                arrowsOnly = arrowsOnly,
                 onLog = onLog
             )
         }
@@ -481,5 +501,15 @@ class MiBandSppClient(context: Context) {
             return "Apps(0)"
         }
         return MiWearProtocol.bytesToHex(raw.take(24).toByteArray())
+    }
+
+    internal companion object {
+        private val CMD_ACTION_REGEX = Regex(""""action"\s*:\s*"([a-z_]+)""""")
+
+        fun extractBandCommandAction(decodedBytes: ByteArray): String? {
+            val text = decodedBytes.toString(Charsets.UTF_8)
+            if (!text.contains("\"cmd\"")) return null
+            return CMD_ACTION_REGEX.find(text)?.groupValues?.getOrNull(1)
+        }
     }
 }

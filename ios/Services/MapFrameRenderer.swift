@@ -14,7 +14,8 @@ enum MapFrameRenderer {
         headingDegrees: CLLocationDirection,
         route: NavRoute?,
         landscape: Bool = false,
-        jpegQuality: CGFloat = 0.36
+        jpegQuality: CGFloat = 0.36,
+        zoom: Int = NavilConstants.bandMapZoomDefault
     ) async -> Data? {
         let drawSize = landscape ? CGSize(width: 224, height: 192) : CGSize(width: 192, height: 345)
         // The rider sits below the middle so more of the road ahead shows: render a taller
@@ -27,9 +28,14 @@ enum MapFrameRenderer {
         options.mapType = .mutedStandard
         options.showsBuildings = false
         options.traitCollection = UITraitCollection(userInterfaceStyle: .dark)
+        let cameraDistance: CLLocationDistance = switch zoom {
+        case ...16: 650
+        case 18...: 200
+        default: 360
+        }
         options.camera = MKMapCamera(
             lookingAtCenter: center,
-            fromDistance: 360,
+            fromDistance: cameraDistance,
             pitch: 0,
             heading: headingDegrees
         )

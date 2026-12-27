@@ -27,11 +27,14 @@ internal class MiBandNavStreamer(private val transport: MiBandSppTransport) {
         progress: Int = -1,
         sleep: Boolean = false,
         offRoute: Boolean = false,
+        unit: String = "km/h",
+        overspeed: Boolean = false,
+        arrowsOnly: Boolean = false,
         onLog: (String) -> Unit
     ): MiBandSppClient.AuthReport {
         return try {
             // Unchanged HUDs are skipped to spare the band; the periodic resend covers a reopened app.
-            val state = "$speedKmh|$distance|$street|$maneuver|$orientation|$statusText|$progress|$sleep|$offRoute"
+            val state = "$speedKmh|$distance|$street|$maneuver|$orientation|$statusText|$progress|$sleep|$offRoute|$unit|$overspeed|$arrowsOnly"
             val now = System.currentTimeMillis()
             if (!vibrate && vibrateMode.isEmpty() && state == lastVector && now - lastVectorMs < 5_000L) {
                 return MiBandSppClient.AuthReport(true, "HUD unchanged")
@@ -49,6 +52,9 @@ internal class MiBandNavStreamer(private val transport: MiBandSppTransport) {
                 .put("orientation", orientation)
                 .put("sleep", sleep)
                 .put("offRoute", offRoute)
+                .put("unit", unit)
+                .put("overspeed", overspeed)
+                .put("arrowsOnly", arrowsOnly)
             if (statusText.isNotEmpty()) json.put("statusText", statusText)
             if (progress >= 0) json.put("progress", progress)
             val payload = json.toString().toByteArray(Charsets.UTF_8)

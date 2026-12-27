@@ -9,6 +9,11 @@ struct BandHomeTabView: View {
     @AppStorage("hud_without_route") private var hudWithoutRoute: Bool = false
     @AppStorage("auto_screen_off") private var autoScreenOff: Bool = true
     @AppStorage(VoiceGuidanceService.enabledKey) private var voiceGuidanceEnabled: Bool = false
+    @AppStorage("arrows_only") private var arrowsOnly: Bool = false
+    @AppStorage("directional_vibration") private var directionalVibration: Bool = true
+    @AppStorage("imperial_units") private var imperialUnits: Bool = false
+    @AppStorage("band_map_zoom") private var bandMapZoom: Int = NavilConstants.bandMapZoomDefault
+    @AppStorage("speed_limit_kmh") private var speedLimitKmh: Int = 0
     @AppStorage("band_orientation") private var bandOrientation: String = "portrait"
     @State private var showHowToConnect: Bool = false
 
@@ -137,6 +142,77 @@ struct BandHomeTabView: View {
                         Toggle("", isOn: $voiceGuidanceEnabled)
                             .labelsHidden()
                             .tint(teal)
+                    }
+                    .padding(.vertical, 8)
+
+                    Divider()
+
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Arrows only")
+                                .font(.caption.bold())
+                                .foregroundStyle(ink)
+                            Text("Skip band map uploads to save battery")
+                                .font(.caption2)
+                                .foregroundStyle(muted)
+                        }
+                        Spacer()
+                        Toggle("", isOn: $arrowsOnly)
+                            .labelsHidden()
+                            .tint(teal)
+                    }
+                    .padding(.vertical, 8)
+
+                    Divider()
+
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Directional buzz")
+                                .font(.caption.bold())
+                                .foregroundStyle(ink)
+                            Text("2x left, long right, 3x U-turn")
+                                .font(.caption2)
+                                .foregroundStyle(muted)
+                        }
+                        Spacer()
+                        Toggle("", isOn: $directionalVibration)
+                            .labelsHidden()
+                            .tint(teal)
+                    }
+                    .padding(.vertical, 8)
+
+                    Divider()
+
+                    HStack(spacing: 8) {
+                        Text("Zoom")
+                            .font(.caption.bold())
+                            .foregroundStyle(ink)
+                        Spacer()
+                        Picker("Zoom", selection: $bandMapZoom) {
+                            Text("16").tag(16)
+                            Text("17").tag(17)
+                            Text("18").tag(18)
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(maxWidth: 130)
+                        Toggle("mph", isOn: $imperialUnits)
+                            .toggleStyle(.button)
+                            .tint(teal)
+                            .font(.caption2.bold())
+                        Menu {
+                            Button("Limit off") { speedLimitKmh = 0 }
+                            Button("40 km/h") { speedLimitKmh = 40 }
+                            Button("60 km/h") { speedLimitKmh = 60 }
+                            Button("80 km/h") { speedLimitKmh = 80 }
+                            Button("100 km/h") { speedLimitKmh = 100 }
+                        } label: {
+                            Text(speedLimitKmh > 0 ? "\(speedLimitKmh)" : "Limit")
+                                .font(.caption2.bold())
+                                .foregroundStyle(ink)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(surfaceMuted, in: Capsule())
+                        }
                     }
                     .padding(.vertical, 8)
 

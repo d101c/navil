@@ -59,6 +59,34 @@ class BandPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_UNIVERSAL_NOTIF, false)
         set(value) = prefs.edit().putBoolean(KEY_UNIVERSAL_NOTIF, value).apply()
 
+    var imperialUnits: Boolean
+        get() = prefs.getBoolean(KEY_IMPERIAL_UNITS, false)
+        set(value) = prefs.edit().putBoolean(KEY_IMPERIAL_UNITS, value).apply()
+
+    var bandMapZoom: Int
+        get() = prefs.getInt(KEY_BAND_MAP_ZOOM, 17).coerceIn(16, 18)
+        set(value) = prefs.edit().putInt(KEY_BAND_MAP_ZOOM, value.coerceIn(16, 18)).apply()
+
+    var arrowsOnly: Boolean
+        get() = prefs.getBoolean(KEY_ARROWS_ONLY, false)
+        set(value) = prefs.edit().putBoolean(KEY_ARROWS_ONLY, value).apply()
+
+    var speedLimitMode: Int
+        get() = prefs.getInt(KEY_SPEED_LIMIT_MODE, 0)
+        set(value) = prefs.edit().putInt(KEY_SPEED_LIMIT_MODE, value).apply()
+
+    var vibrateShortMeters: Int
+        get() = prefs.getInt(KEY_VIBRATE_SHORT_M, 50).coerceIn(20, 150)
+        set(value) = prefs.edit().putInt(KEY_VIBRATE_SHORT_M, value.coerceIn(20, 150)).apply()
+
+    var vibrateLongMeters: Int
+        get() = prefs.getInt(KEY_VIBRATE_LONG_M, 30).coerceIn(10, 80)
+        set(value) = prefs.edit().putInt(KEY_VIBRATE_LONG_M, value.coerceIn(10, 80)).apply()
+
+    var directionalVibration: Boolean
+        get() = prefs.getBoolean(KEY_DIRECTIONAL_VIBRATION, true)
+        set(value) = prefs.edit().putBoolean(KEY_DIRECTIONAL_VIBRATION, value).apply()
+
     fun applyAppTheme() {
         AppCompatDelegate.setDefaultNightMode(
             if (darkMode) AppCompatDelegate.MODE_NIGHT_YES else AppCompatDelegate.MODE_NIGHT_NO
@@ -87,5 +115,12 @@ class BandPreferences(context: Context) {
         private const val KEY_AVOID_TOLLS = "avoid_tolls"
         private const val KEY_VOICE_GUIDANCE = "voice_guidance_enabled"
         private const val KEY_UNIVERSAL_NOTIF = "universal_notif_enabled"
+        private const val KEY_IMPERIAL_UNITS = "imperial_units"
+        private const val KEY_BAND_MAP_ZOOM = "band_map_zoom"
+        private const val KEY_ARROWS_ONLY = "arrows_only"
+        private const val KEY_SPEED_LIMIT_MODE = "speed_limit_mode"
+        private const val KEY_VIBRATE_SHORT_M = "vibrate_short_meters"
+        private const val KEY_VIBRATE_LONG_M = "vibrate_long_meters"
+        private const val KEY_DIRECTIONAL_VIBRATION = "directional_vibration"
     }
 }

@@ -278,7 +278,10 @@ final class MiBandBLEManager: NSObject, ObservableObject {
         statusText: String = "",
         progress: Int = -1,
         sleep: Bool = false,
-        offRoute: Bool = false
+        offRoute: Bool = false,
+        unit: String = "km/h",
+        overspeed: Bool = false,
+        arrowsOnly: Bool = false
     ) {
         streamer.sendNavVector(
             packageName: packageName,
@@ -292,7 +295,10 @@ final class MiBandBLEManager: NSObject, ObservableObject {
             statusText: statusText,
             progress: progress,
             sleep: sleep,
-            offRoute: offRoute
+            offRoute: offRoute,
+            unit: unit,
+            overspeed: overspeed,
+            arrowsOnly: arrowsOnly
         )
     }
 

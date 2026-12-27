@@ -129,10 +129,18 @@ final class BandStreamController {
             offRouteMeters: navEngine.offRouteMeters
         )
 
-        // Send HUD vector first; skip JPEG rendering and BLE chunk upload completely while sleeping or buzzing long.
+        let arrowsOnly = UserDefaults.standard.bool(forKey: "arrows_only")
+        let imperial = UserDefaults.standard.bool(forKey: "imperial_units")
+        let limitKmh = UserDefaults.standard.integer(forKey: "speed_limit_kmh")
+        let isOverspeed = limitKmh > 0 && navEngine.speedKmh > limitKmh + NavilConstants.overspeedToleranceKmh
+        let displaySpeed = imperial ? Int((Double(navEngine.speedKmh) * 0.621371).rounded()) : navEngine.speedKmh
+        let unitLabel = imperial ? "mph" : "km/h"
+        let displayDistance = imperial ? Self.formatImperialDistance(step.distanceMeters) : step.formattedDistance
+
+        // Send HUD vector first; skip JPEG rendering and BLE chunk upload completely while sleeping, arrows-only, or buzzing long.
         bleManager.sendNavVector(
-            speedKmh: navEngine.speedKmh,
-            distance: step.formattedDistance,
+            speedKmh: displaySpeed,
+            distance: displayDistance,
             street: step.streetName,
             maneuver: step.maneuver.velaKey,
             vibrate: mode != nil,
@@ -141,9 +149,12 @@ final class BandStreamController {
             statusText: statusText,
             progress: navEngine.turnProgress,
             sleep: shouldSleep,
-            offRoute: navEngine.isOffRoute
+            offRoute: navEngine.isOffRoute,
+            unit: unitLabel,
+            overspeed: isOverspeed,
+            arrowsOnly: arrowsOnly
         )
-        if !shouldSleep && mode != "long" {
+        if !arrowsOnly && !shouldSleep && mode != "long" {
             startMapUpdate()
         }
     }
@@ -192,11 +203,15 @@ final class BandStreamController {
         let key = "\(step.maneuver.velaKey)_\(step.streetName)"
         let lead = Double(navEngine.speedKmh) / 3.6 * NavilConstants.vibrateLeadSeconds
         let cueMeters = step.distanceMeters - lead
-        if cueMeters > NavilConstants.vibrateRearmMeters {
+        let shortThreshold = UserDefaults.standard.object(forKey: "vibrate_short_meters") as? Double ?? NavilConstants.vibrateShortMeters
+        let longThreshold = UserDefaults.standard.object(forKey: "vibrate_long_meters") as? Double ?? NavilConstants.vibrateLongMeters
+        let directional = UserDefaults.standard.object(forKey: "directional_vibration") as? Bool ?? true
+        let rearm = max(NavilConstants.vibrateRearmMeters, shortThreshold + 30)
+        if cueMeters > rearm {
             lastShortVibrateKey = nil
             lastLongVibrateKey = nil
         }
-        if cueMeters <= NavilConstants.vibrateLongMeters {
+        if cueMeters <= longThreshold {
             lastShortVibrateKey = key
             if step.maneuver != .arrive {
                 // GPS drift reports 1-2 km/h while standing still.
@@ -206,11 +221,23 @@ final class BandStreamController {
             lastLongVibrateKey = key
             return "long"
         }
-        if cueMeters <= NavilConstants.vibrateShortMeters && lastShortVibrateKey != key {
+        if cueMeters <= shortThreshold && lastShortVibrateKey != key {
             lastShortVibrateKey = key
-            return "short"
+            if !directional { return "short" }
+            switch step.maneuver {
+            case .turnLeft, .slightLeft: return "double"
+            case .uTurn: return "triple"
+            case .turnRight, .slightRight: return "long"
+            default: return "short"
+            }
         }
         return nil
+    }
+
+    private static func formatImperialDistance(_ meters: Double) -> String {
+        let feet = meters * 3.28084
+        if feet >= 528 { return String(format: "%.1f mi", meters / 1609.344) }
+        return "\(max(0, Int((feet / 10).rounded()) * 10)) ft"
     }
 
     private func sendDarkMapIfNeeded() async {
@@ -238,11 +265,13 @@ final class BandStreamController {
         lastMapRouteId = routeId
         let isLandscape = orientation == "landscape"
 
+        let zoom = UserDefaults.standard.object(forKey: "band_map_zoom") as? Int ?? NavilConstants.bandMapZoomDefault
         let jpeg = await MapFrameRenderer.renderDarkSegmentMap(
             center: loc.coordinate,
             headingDegrees: heading,
             route: route,
-            landscape: isLandscape
+            landscape: isLandscape,
+            zoom: zoom
         )
         guard !Task.isCancelled else { return }
         guard let jpeg else {

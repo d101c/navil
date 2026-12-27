@@ -29,6 +29,7 @@ internal class MiBandSppTransport {
     private var txSeq: Int = 2
 
     @Volatile var autoAckEnabled: Boolean = false
+    @Volatile var onIncomingData: ((MiWearProtocol.DataPayload) -> Unit)? = null
 
     val isConnected: Boolean
         get() = socket?.isConnected == true
@@ -149,6 +150,7 @@ internal class MiBandSppTransport {
                             if (f.type == MiWearProtocol.PKT_DATA && autoAckEnabled) {
                                 // ACK immediately so the band does not flood retries.
                                 runCatching { writeRaw(MiWearProtocol.encodeAck(f.seq)) }
+                                MiWearProtocol.unpackData(f.body)?.let { onIncomingData?.invoke(it) }
                             } else if (f.type != MiWearProtocol.PKT_ACK) {
                                 onLog("SPP RX frame: type=${f.type} seq=${f.seq} len=${f.body.size}")
                             }

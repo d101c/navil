@@ -32,4 +32,12 @@ object BandConstants {
     const val COMPASS_MIN_PUSH_INTERVAL_MS = 1_200L
     const val COMPASS_SMOOTH_ALPHA = 0.18f
     const val OFF_ROUTE_ALERT_METERS = 45.0
+
+    const val BAND_MAP_ZOOM_MIN = 16
+    const val BAND_MAP_ZOOM_DEFAULT = 17
+    const val BAND_MAP_ZOOM_MAX = 18
+    const val SPEED_LIMIT_OFF = 0
+    const val SPEED_LIMIT_AUTO = -1
+    const val OVERSPEED_TOLERANCE_KMH = 2
+    const val OVERSPEED_COOLDOWN_MS = 15_000L
 }

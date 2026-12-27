@@ -32,4 +32,10 @@ enum NavilConstants {
     static let compassMaxSpeedMs = 1.5
     static let compassSmoothAlpha = 0.18
     static let offRouteAlertMeters = 45.0
+
+    static let bandMapZoomMin = 16
+    static let bandMapZoomDefault = 17
+    static let bandMapZoomMax = 18
+    static let overspeedToleranceKmh = 2
+    static let overspeedCooldownInterval: TimeInterval = 15.0
 }

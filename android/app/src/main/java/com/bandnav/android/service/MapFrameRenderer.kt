@@ -45,6 +45,7 @@ object MapFrameRenderer {
         route: RouteData?,
         landscape: Boolean = false,
         jpegQuality: Int = 46,
+        zoom: Int = BandConstants.BAND_MAP_ZOOM_DEFAULT,
         onTileNeeded: (z: Int, x: Int, y: Int) -> Unit = { _, _, _ -> }
     ): RenderedFrame {
         val drawW = if (landscape) 224 else BAND_WIDTH
@@ -52,13 +53,13 @@ object MapFrameRenderer {
         val anchorX = drawW * 0.5f
         // Place the rider below the vertical midpoint so more upcoming road stays visible.
         val anchorY = if (landscape) 132f else 236f
-        val zoom = 17
+        val safeZoom = zoom.coerceIn(BandConstants.BAND_MAP_ZOOM_MIN, BandConstants.BAND_MAP_ZOOM_MAX)
 
         val bitmap = Bitmap.createBitmap(drawW, drawH, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         canvas.drawColor(Color.rgb(24, 34, 48))
 
-        val n = 1 shl zoom
+        val n = 1 shl safeZoom
         val scale = 256.0 * n
         val centerPxX = (center.longitude + 180.0) / 360.0 * scale
         val centerPxY = mercatorY(center.latitude) * scale
@@ -78,10 +79,10 @@ object MapFrameRenderer {
                 val ty = centerTileY + dy
                 if (ty < 0 || ty >= n) continue
                 val wrappedX = ((tx % n) + n) % n
-                if (allowNet && TileRepository.needsFetch(zoom, wrappedX, ty)) onTileNeeded(zoom, wrappedX, ty)
+                if (allowNet && TileRepository.needsFetch(safeZoom, wrappedX, ty)) onTileNeeded(safeZoom, wrappedX, ty)
                 // Cache only: a download here would delay the frame by seconds on a weak signal.
                 val tile = TileRepository.getOrFetchTileBitmap(
-                    z = zoom,
+                    z = safeZoom,
                     x = wrappedX,
                     y = ty,
                     allowNetwork = false

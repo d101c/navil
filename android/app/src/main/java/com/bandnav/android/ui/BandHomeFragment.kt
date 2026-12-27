@@ -17,6 +17,7 @@ import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.bandnav.android.BandConstants
 import com.bandnav.android.BandNavApplication
 import com.bandnav.android.R
 import com.bandnav.android.databinding.FragmentBandHomeBinding
@@ -52,7 +53,10 @@ class BandHomeFragment : Fragment() {
         binding.autoScreenOffSwitch.isChecked = app.preferences.autoScreenOff
         binding.voiceGuidanceSwitch.isChecked = app.preferences.voiceGuidanceEnabled
         binding.universalNotifSwitch.isChecked = app.preferences.universalNotifEnabled
+        binding.arrowsOnlySwitch.isChecked = app.preferences.arrowsOnly
+        binding.directionalBuzzSwitch.isChecked = app.preferences.directionalVibration
         updateOrientationPills(app.preferences.bandOrientation)
+        updateRidingPrefsSummary()
         setupListeners()
         observeState()
         renderBandPreview()
@@ -97,6 +101,19 @@ class BandHomeFragment : Fragment() {
 
         binding.universalNotifSwitch.setOnCheckedChangeListener { _, checked ->
             app.preferences.universalNotifEnabled = checked
+        }
+
+        binding.arrowsOnlySwitch.setOnCheckedChangeListener { _, checked ->
+            app.preferences.arrowsOnly = checked
+            if (!checked) app.resetMapSync()
+        }
+
+        binding.directionalBuzzSwitch.setOnCheckedChangeListener { _, checked ->
+            app.preferences.directionalVibration = checked
+        }
+
+        binding.ridingPrefsRow.setOnClickListener {
+            showRidingPreferencesDialog()
         }
 
         binding.googleMapsSwitch.setOnCheckedChangeListener { _, checked ->
@@ -155,6 +172,93 @@ class BandHomeFragment : Fragment() {
                 .setPositiveButton("Close", null)
                 .show()
         }
+    }
+
+    private fun updateRidingPrefsSummary() {
+        val prefs = app.preferences
+        val units = if (prefs.imperialUnits) "Imperial" else "Metric"
+        val limit = when (prefs.speedLimitMode) {
+            BandConstants.SPEED_LIMIT_OFF -> "Limit off"
+            BandConstants.SPEED_LIMIT_AUTO -> "Auto OSM"
+            else -> "${prefs.speedLimitMode} km/h"
+        }
+        binding.ridingPrefsSummary.text =
+            "Zoom ${prefs.bandMapZoom} · $units · $limit · ${prefs.vibrateShortMeters}/${prefs.vibrateLongMeters} m"
+    }
+
+    private fun showRidingPreferencesDialog() {
+        val prefs = app.preferences
+        val items = arrayOf(
+            "Map zoom: ${prefs.bandMapZoom}",
+            "Units: ${if (prefs.imperialUnits) "Imperial (mph/ft)" else "Metric (km/h/m)"}",
+            "Speed limit: ${
+                when (prefs.speedLimitMode) {
+                    BandConstants.SPEED_LIMIT_OFF -> "Off"
+                    BandConstants.SPEED_LIMIT_AUTO -> "Auto (OSM maxspeed)"
+                    else -> "${prefs.speedLimitMode} km/h"
+                }
+            }",
+            "Buzz distance: ${prefs.vibrateShortMeters} m / ${prefs.vibrateLongMeters} m"
+        )
+        AlertDialog.Builder(requireContext())
+            .setTitle("Zoom, units & alerts")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> pickMapZoom()
+                    1 -> {
+                        prefs.imperialUnits = !prefs.imperialUnits
+                        updateRidingPrefsSummary()
+                    }
+                    2 -> pickSpeedLimit()
+                    3 -> pickBuzzDistance()
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun pickMapZoom() {
+        val options = arrayOf("16 (wide)", "17 (default)", "18 (close)")
+        val values = intArrayOf(16, 17, 18)
+        val current = values.indexOf(app.preferences.bandMapZoom).coerceAtLeast(1)
+        AlertDialog.Builder(requireContext())
+            .setTitle("Band map zoom")
+            .setSingleChoiceItems(options, current) { dialog, which ->
+                app.preferences.bandMapZoom = values[which]
+                app.resetMapSync()
+                updateRidingPrefsSummary()
+                dialog.dismiss()
+            }
+            .show()
+    }
+
+    private fun pickSpeedLimit() {
+        val options = arrayOf("Off", "Auto (OSM maxspeed)", "40 km/h", "60 km/h", "80 km/h", "100 km/h")
+        val values = intArrayOf(BandConstants.SPEED_LIMIT_OFF, BandConstants.SPEED_LIMIT_AUTO, 40, 60, 80, 100)
+        val current = values.indexOf(app.preferences.speedLimitMode).coerceAtLeast(0)
+        AlertDialog.Builder(requireContext())
+            .setTitle("Overspeed alert")
+            .setSingleChoiceItems(options, current) { dialog, which ->
+                app.preferences.speedLimitMode = values[which]
+                updateRidingPrefsSummary()
+                dialog.dismiss()
+            }
+            .show()
+    }
+
+    private fun pickBuzzDistance() {
+        val options = arrayOf("30 m / 15 m (walking)", "50 m / 30 m (default)", "80 m / 45 m (fast road)", "100 m / 50 m (highway)")
+        val pairs = arrayOf(30 to 15, 50 to 30, 80 to 45, 100 to 50)
+        val current = pairs.indexOfFirst { it.first == app.preferences.vibrateShortMeters }.coerceAtLeast(1)
+        AlertDialog.Builder(requireContext())
+            .setTitle("Turn vibration distance")
+            .setSingleChoiceItems(options, current) { dialog, which ->
+                app.preferences.vibrateShortMeters = pairs[which].first
+                app.preferences.vibrateLongMeters = pairs[which].second
+                updateRidingPrefsSummary()
+                dialog.dismiss()
+            }
+            .show()
     }
 
     private fun setBandOrientation(orientation: String) {

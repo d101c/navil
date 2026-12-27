@@ -24,7 +24,10 @@ final class MiBandNavStreamer {
         statusText: String = "",
         progress: Int = -1,
         sleep: Bool = false,
-        offRoute: Bool = false
+        offRoute: Bool = false,
+        unit: String = "km/h",
+        overspeed: Bool = false,
+        arrowsOnly: Bool = false
     ) -> [String: Any] {
         let vibValue: Any = vibrateMode ?? (vibrate ? "short" : false)
         var obj: [String: Any] = [
@@ -36,7 +39,10 @@ final class MiBandNavStreamer {
             "vibrate": vibValue,
             "orientation": orientation,
             "sleep": sleep,
-            "offRoute": offRoute
+            "offRoute": offRoute,
+            "unit": unit,
+            "overspeed": overspeed,
+            "arrowsOnly": arrowsOnly
         ]
         if !statusText.isEmpty {
             obj["statusText"] = statusText
@@ -56,9 +62,12 @@ final class MiBandNavStreamer {
         statusText: String,
         progress: Int,
         sleep: Bool,
-        offRoute: Bool
+        offRoute: Bool,
+        unit: String = "km/h",
+        overspeed: Bool = false,
+        arrowsOnly: Bool = false
     ) -> String {
-        "\(speedKmh)|\(distance)|\(street)|\(maneuver)|\(orientation)|\(statusText)|\(progress)|\(sleep)|\(offRoute)"
+        "\(speedKmh)|\(distance)|\(street)|\(maneuver)|\(orientation)|\(statusText)|\(progress)|\(sleep)|\(offRoute)|\(unit)|\(overspeed)|\(arrowsOnly)"
     }
 
     func sendNavVector(
@@ -73,7 +82,10 @@ final class MiBandNavStreamer {
         statusText: String = "",
         progress: Int = -1,
         sleep: Bool = false,
-        offRoute: Bool = false
+        offRoute: Bool = false,
+        unit: String = "km/h",
+        overspeed: Bool = false,
+        arrowsOnly: Bool = false
     ) {
         guard link.isAuthenticated, !link.isInstallingRpk else {
             if !link.isAuthenticated { link.connectDirectly() }
@@ -95,7 +107,10 @@ final class MiBandNavStreamer {
             statusText: statusText,
             progress: progress,
             sleep: sleep,
-            offRoute: offRoute
+            offRoute: offRoute,
+            unit: unit,
+            overspeed: overspeed,
+            arrowsOnly: arrowsOnly
         )
         if !vibrate && state == lastVector && Date().timeIntervalSince(lastVectorDate) < 5 { return }
         lastVector = state
@@ -115,7 +130,10 @@ final class MiBandNavStreamer {
             statusText: statusText,
             progress: progress,
             sleep: sleep,
-            offRoute: offRoute
+            offRoute: offRoute,
+            unit: unit,
+            overspeed: overspeed,
+            arrowsOnly: arrowsOnly
         )
         guard let json = try? JSONSerialization.data(withJSONObject: obj) else { return }
         let msgCmd = MiWearProtocol.buildThirdPartyMessage(packageName: packageName, fingerprint: fp, content: json)

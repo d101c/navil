@@ -118,7 +118,15 @@ data class BleUiState(
     val logs: List<String> = emptyList()
 )
 
-fun formatDistanceMeters(meters: Double): String {
+fun formatDistanceMeters(meters: Double, imperial: Boolean = false): String {
+    if (imperial) {
+        val feet = meters * 3.28084
+        if (feet >= 528.0) {
+            return String.format(java.util.Locale.US, "%.1f mi", meters / 1609.344)
+        }
+        val roundedFt = ((feet / 10.0).roundToInt() * 10).coerceAtLeast(0)
+        return "$roundedFt ft"
+    }
     if (meters >= 1000.0) {
         return String.format(java.util.Locale.US, "%.1f km", meters / 1000.0)
     }
@@ -126,16 +134,24 @@ fun formatDistanceMeters(meters: Double): String {
     return "$rounded m"
 }
 
+fun formatSpeed(speedKmh: Int, imperial: Boolean = false): Int =
+    if (imperial) (speedKmh * 0.621371).roundToInt().coerceAtLeast(0) else speedKmh.coerceAtLeast(0)
+
+fun speedUnitLabel(imperial: Boolean = false): String = if (imperial) "mph" else "km/h"
+
 fun formatHudStatus(
     etaSeconds: Double,
     remainingMeters: Double,
     isOffRoute: Boolean,
     offRouteMeters: Int,
     nowMillis: Long = System.currentTimeMillis(),
-    timeZone: java.util.TimeZone = java.util.TimeZone.getDefault()
+    timeZone: java.util.TimeZone = java.util.TimeZone.getDefault(),
+    imperial: Boolean = false
 ): String {
     if (isOffRoute) {
-        val dist = if (offRouteMeters >= 1000) {
+        val dist = if (imperial) {
+            formatDistanceMeters(offRouteMeters.coerceAtLeast(0).toDouble(), imperial = true)
+        } else if (offRouteMeters >= 1000) {
             formatDistanceMeters(offRouteMeters.toDouble())
         } else {
             "${offRouteMeters.coerceAtLeast(0)} m"
@@ -146,5 +162,5 @@ fun formatHudStatus(
     val arrival = java.text.SimpleDateFormat("HH:mm", java.util.Locale.US)
         .apply { this.timeZone = timeZone }
         .format(java.util.Date(nowMillis + (etaSeconds.coerceAtLeast(0.0) * 1000).toLong()))
-    return "$arrival · ${formatDistanceMeters(remainingMeters.coerceAtLeast(0.0))}"
+    return "$arrival · ${formatDistanceMeters(remainingMeters.coerceAtLeast(0.0), imperial = imperial)}"
 }

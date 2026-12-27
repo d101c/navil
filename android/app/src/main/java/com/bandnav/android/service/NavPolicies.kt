@@ -19,12 +19,22 @@ class TurnVibrationPolicy {
     private var shortKey: String? = null
     private var arrivalKey: String? = null
 
-    /** Returns "long", "short", or "" for no vibration. */
-    fun resolve(distanceMeters: Double, turnKey: String, speedKmh: Int, isArrival: Boolean = false): String {
+    /** Returns "long", "double", "triple", "short", or "" for no vibration. */
+    fun resolve(
+        distanceMeters: Double,
+        turnKey: String,
+        speedKmh: Int,
+        isArrival: Boolean = false,
+        shortThresholdMeters: Double = BandConstants.VIBRATE_SHORT_METERS,
+        longThresholdMeters: Double = BandConstants.VIBRATE_LONG_METERS,
+        maneuver: String = "",
+        directionalPatterns: Boolean = false
+    ): String {
         val cueMeters = distanceMeters - speedKmh / 3.6 * BandConstants.VIBRATE_LEAD_SECONDS
+        val rearmMeters = maxOf(BandConstants.VIBRATE_REARM_METERS, shortThresholdMeters + 30.0)
         // Far again under the same key means a new turn with an identical name.
-        if (cueMeters > BandConstants.VIBRATE_REARM_METERS) reset()
-        if (cueMeters <= BandConstants.VIBRATE_LONG_METERS) {
+        if (cueMeters > rearmMeters) reset()
+        if (cueMeters <= longThresholdMeters) {
             shortKey = turnKey
             if (!isArrival) {
                 // GPS drift reports 1-2 km/h while standing still.
@@ -34,9 +44,15 @@ class TurnVibrationPolicy {
             arrivalKey = turnKey
             return "long"
         }
-        if (cueMeters <= BandConstants.VIBRATE_SHORT_METERS && shortKey != turnKey) {
+        if (cueMeters <= shortThresholdMeters && shortKey != turnKey) {
             shortKey = turnKey
-            return "short"
+            if (!directionalPatterns) return "short"
+            return when (maneuver) {
+                "TURN_LEFT", "SLIGHT_LEFT" -> "double"
+                "U_TURN" -> "triple"
+                "TURN_RIGHT", "SLIGHT_RIGHT" -> "long"
+                else -> "short"
+            }
         }
         return ""
     }
@@ -44,6 +60,25 @@ class TurnVibrationPolicy {
     fun reset() {
         shortKey = null
         arrivalKey = null
+    }
+}
+
+/** Triggers overspeed vibration alerts with cooldown when speed exceeds the active limit. */
+class OverspeedPolicy(private val cooldownMs: Long = BandConstants.OVERSPEED_COOLDOWN_MS) {
+    private var lastAlertMs: Long = 0L
+
+    fun isOverspeed(speedKmh: Int, limitKmh: Int): Boolean =
+        limitKmh > 0 && speedKmh > limitKmh + BandConstants.OVERSPEED_TOLERANCE_KMH
+
+    fun shouldBuzz(nowMs: Long, speedKmh: Int, limitKmh: Int): Boolean {
+        if (!isOverspeed(speedKmh, limitKmh)) return false
+        if (lastAlertMs > 0L && nowMs - lastAlertMs < cooldownMs) return false
+        lastAlertMs = nowMs
+        return true
+    }
+
+    fun reset() {
+        lastAlertMs = 0L
     }
 }
 

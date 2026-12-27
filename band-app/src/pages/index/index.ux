@@ -14,10 +14,10 @@
 
     <!-- Vela FW 2.3.98 <stack>: position direct children with margin-left/top and hex colors only -->
     <stack if="{{showPortrait}}" class="portrait-wrap">
-      <div class="p-bg-wrap">
-        <image if="{{mapSrc}}" class="top-map-portrait" src="{{mapSrc}}"></image>
+      <div class="p-bg-wrap" onclick="cycleZoom">
+        <image if="{{showMapImage}}" class="top-map-portrait" src="{{mapSrc}}"></image>
       </div>
-      <div class="p-clock-pill">
+      <div class="p-clock-pill" onclick="toggleNorthUp">
         <text class="clock">{{clock}}</text>
       </div>
       <div class="p-bottom-card">
@@ -28,18 +28,19 @@
           <image class="arrow-img" src="{{arrowSrc}}"></image>
           <text class="distance">{{distance}}</text>
         </div>
-        <div class="speed-row">
-          <text class="speed">{{speed}}</text>
+        <text if="{{street}}" class="street">{{street}}</text>
+        <div class="speed-row" onclick="toggleArrowsOnly">
+          <text class="speed" style="color:{{speedColor}};">{{speed}}</text>
           <div class="unit-gap"></div>
-          <text class="unit">km/h</text>
+          <text class="unit">{{unit}}</text>
         </div>
         <text class="status" style="color:{{statusColor}};">{{status}}</text>
       </div>
     </stack>
 
     <stack if="{{showLandscape}}" class="landscape-wrap">
-      <div class="l-bg-wrap">
-        <image if="{{mapSrc}}" class="top-map-landscape" src="{{mapSrc}}"></image>
+      <div class="l-bg-wrap" onclick="cycleZoom">
+        <image if="{{showMapImage}}" class="top-map-landscape" src="{{mapSrc}}"></image>
       </div>
       <div class="l-bottom-card">
         <!-- Columns ordered right-to-left so tilted 90deg CW reads top-to-bottom: Distance / Speed / Clock -->
@@ -139,13 +140,18 @@ export default {
   private: {
     clock: '--:--',
     speed: '0',
+    unit: 'km/h',
+    speedColor: '#ffffff',
     distance: '-- m',
+    street: '',
     arrowSrc: ARROWS.STRAIGHT,
     landArrowSrc: LAND_ARROWS.STRAIGHT,
     status: 'Standby',
     lastNavStatus: 'Live',
     statusColor: '#5eead4',
     offRoute: false,
+    arrowsOnly: false,
+    showMapImage: false,
     showProgress: false,
     progressWidth: 8,
     progressColor: '#14b8a6',
@@ -200,6 +206,9 @@ export default {
           this.progressColor = '#14b8a6'
         }
         this.lastNavStatus = 'Live'
+        this.street = ''
+        this.speedColor = '#ffffff'
+        this.showMapImage = false
         const old = this.mapSrc
         this.mapSrc = ''
         this.rxId = -1
@@ -214,6 +223,7 @@ export default {
         const land = (msg.orientation === 'landscape')
         if (this.isLandscape !== land) {
           this.mapSrc = ''
+          this.showMapImage = false
         }
         this.isLandscape = land
         this.isPortrait = !land
@@ -232,9 +242,25 @@ export default {
           this.speed = String(msg.speed)
           this.speedSprites = toSprites(this.speed, 's', 32, S_H)
         }
+        if (typeof msg.unit === 'string' && msg.unit.length > 0 && msg.unit !== this.unit) {
+          this.unit = msg.unit
+        }
+        const nextSpeedColor = msg.overspeed === true ? '#f87171' : '#ffffff'
+        if (this.speedColor !== nextSpeedColor) {
+          this.speedColor = nextSpeedColor
+        }
         if (msg.distance && msg.distance !== this.distance) {
           this.distance = msg.distance
           this.distSprites = toSprites(this.distance, 'd', 42, D_H)
+        }
+        const nextStreet = (typeof msg.street === 'string' && msg.street !== 'Waiting for phone...') ? msg.street : ''
+        if (nextStreet !== this.street) {
+          this.street = nextStreet
+        }
+        const nextArrowsOnly = (msg.arrowsOnly === true)
+        if (nextArrowsOnly !== this.arrowsOnly) {
+          this.arrowsOnly = nextArrowsOnly
+          this.showMapImage = !nextArrowsOnly && this.mapSrc.length > 0
         }
         if (msg.maneuver && ARROWS[msg.maneuver] && ARROWS[msg.maneuver] !== this.arrowSrc) {
           this.arrowSrc = ARROWS[msg.maneuver]
@@ -272,10 +298,8 @@ export default {
             this.setScreenKeepOn(false)
           }
         }
-        if (msg.vibrate === 'long') {
-          vibrator.vibrate({ mode: 'long' })
-        } else if (msg.vibrate) {
-          vibrator.vibrate({ mode: 'short' })
+        if (msg.vibrate) {
+          this.playVibration(msg.vibrate)
         }
       } else if (msg.type === 'jb') {
         this.rxId = msg.id
@@ -317,6 +341,7 @@ export default {
           }
           const prevUri = this.mapSrc
           this.mapSrc = uri
+          this.showMapImage = !this.arrowsOnly && uri.length > 0
           if (this.status !== this.lastNavStatus) {
             this.status = this.lastNavStatus
           }
@@ -333,6 +358,35 @@ export default {
     } catch (e) {
       this.status = 'CE:' + String(e && e.message ? e.message : e).slice(0, 10)
     }
+  },
+  playVibration(mode) {
+    if (mode === 'long') {
+      vibrator.vibrate({ mode: 'long' })
+    } else if (mode === 'double') {
+      vibrator.vibrate({ mode: 'short' })
+      setTimeout(() => vibrator.vibrate({ mode: 'short' }), 180)
+    } else if (mode === 'triple') {
+      vibrator.vibrate({ mode: 'short' })
+      setTimeout(() => vibrator.vibrate({ mode: 'short' }), 160)
+      setTimeout(() => vibrator.vibrate({ mode: 'short' }), 320)
+    } else {
+      vibrator.vibrate({ mode: 'short' })
+    }
+  },
+  sendCommand(action) {
+    try {
+      const conn = interconnect.instance()
+      conn.send({ data: JSON.stringify({ type: 'cmd', action: action }) })
+    } catch (e) {}
+  },
+  cycleZoom() {
+    this.sendCommand('cycle_zoom')
+  },
+  toggleNorthUp() {
+    this.sendCommand('toggle_north_up')
+  },
+  toggleArrowsOnly() {
+    this.sendCommand('toggle_arrows_only')
   },
   wakePeek() {
     this.clearPeekTimer()
@@ -503,11 +557,19 @@ export default {
   background-color: #18181b;
   padding-left: 8px;
   padding-right: 8px;
-  padding-top: 14px;
-  padding-bottom: 20px;
+  padding-top: 12px;
+  padding-bottom: 16px;
   flex-direction: column;
   align-items: center;
   justify-content: space-between;
+}
+.street {
+  color: #a1a1aa;
+  font-size: 11px;
+  text-align: center;
+  width: 164px;
+  lines: 1;
+  text-overflow: ellipsis;
 }
 .progress-track {
   width: 152px;

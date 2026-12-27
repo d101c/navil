@@ -6,7 +6,10 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import com.bandnav.android.model.GeoCoord
 import com.bandnav.android.model.TurnManeuver
+import com.bandnav.android.model.formatDistanceMeters
 import com.bandnav.android.model.formatHudStatus
+import com.bandnav.android.model.formatSpeed
+import com.bandnav.android.model.speedUnitLabel
 import com.bandnav.android.service.AsciiNotificationFormatter
 import com.bandnav.android.service.BandPreferences
 import com.bandnav.android.service.BandScreenSleepPolicy
@@ -17,6 +20,8 @@ import com.bandnav.android.service.MiBandBleManager
 import com.bandnav.android.service.MiBandSppClient
 import com.bandnav.android.service.NavigationRepository
 import com.bandnav.android.service.NavilForegroundService
+import com.bandnav.android.service.OverspeedPolicy
+import com.bandnav.android.service.RoadSpeedLimitService
 import com.bandnav.android.service.TurnVibrationPolicy
 import com.bandnav.android.service.UniversalNotifPolicy
 import com.bandnav.android.service.UniversalWatchNotifier
@@ -38,6 +43,7 @@ import org.osmdroid.config.Configuration
 class BandNavApplication : Application() {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val vibrationPolicy = TurnVibrationPolicy()
+    private val overspeedPolicy = OverspeedPolicy()
     private val darkMapPolicy = DarkMapSyncPolicy()
     private val sleepPolicy = BandScreenSleepPolicy()
     private val voicePolicy = VoiceGuidancePolicy()
@@ -45,6 +51,13 @@ class BandNavApplication : Application() {
     private lateinit var voiceGuidance: VoiceGuidanceService
     private lateinit var universalWatchNotifier: UniversalWatchNotifier
     private var tileFetchJob: Job? = null
+    private var speedLimitJob: Job? = null
+    @Volatile private var autoSpeedLimitKmh: Int = 0
+    @Volatile private var lastSpeedLimitLookupCoord: GeoCoord? = null
+
+    fun resetMapSync() {
+        darkMapPolicy.reset()
+    }
     private val _externalNavState = MutableStateFlow(ExternalNavState())
     val externalNavState: StateFlow<ExternalNavState> = _externalNavState.asStateFlow()
     private val _latestDarkMap = MutableStateFlow<android.graphics.Bitmap?>(null)
@@ -87,6 +100,7 @@ class BandNavApplication : Application() {
             onLog = { msg -> bleManager.logExternal(msg) }
         )
         sppClient = MiBandSppClient(this)
+        sppClient.onBandCommand = { action -> handleBandCommand(action) }
         voiceGuidance = VoiceGuidanceService(this)
         universalWatchNotifier = UniversalWatchNotifier(this)
         val connectivity = getSystemService(ConnectivityManager::class.java)
@@ -173,7 +187,8 @@ class BandNavApplication : Application() {
                         etaSeconds = state.etaSeconds,
                         remainingMeters = state.remainingDistanceMeters,
                         isOffRoute = state.isOffRoute,
-                        offRouteMeters = state.offRouteMeters
+                        offRouteMeters = state.offRouteMeters,
+                        imperial = preferences.imperialUnits
                     )
                     if (preferences.voiceGuidanceEnabled) {
                         if (state.isOffRoute && voicePolicy.shouldSpeakOffRoute(nowMs)) {
@@ -220,9 +235,35 @@ class BandNavApplication : Application() {
                             sppClient.launchBandApp { msg -> bleManager.logExternal(msg) }
                             delay(650L)
                         }
+                        val imperial = preferences.imperialUnits
+                        val unitLabel = speedUnitLabel(imperial)
+                        val displaySpeed = formatSpeed(state.speedKmh, imperial)
+                        val displayDist = formatDistanceMeters(navStep.distanceMeters, imperial)
+                        val limitMode = preferences.speedLimitMode
+                        val activeLimitKmh = when {
+                            limitMode == BandConstants.SPEED_LIMIT_AUTO -> {
+                                refreshAutoSpeedLimitIfNeeded(state.location)
+                                autoSpeedLimitKmh
+                            }
+                            limitMode > 0 -> limitMode
+                            else -> 0
+                        }
+                        val isOverspeed = overspeedPolicy.isOverspeed(state.speedKmh, activeLimitKmh)
+                        val overspeedBuzz = overspeedPolicy.shouldBuzz(nowMs, state.speedKmh, activeLimitKmh)
+                        val arrowsOnly = preferences.arrowsOnly
                         val maneuverKey = "${navStep.maneuver.name}_${navStep.streetName}"
                         val isArrival = navStep.maneuver == TurnManeuver.ARRIVE
-                        val vibMode = vibrationPolicy.resolve(navStep.distanceMeters, maneuverKey, state.speedKmh, isArrival)
+                        val turnVibMode = vibrationPolicy.resolve(
+                            distanceMeters = navStep.distanceMeters,
+                            turnKey = maneuverKey,
+                            speedKmh = state.speedKmh,
+                            isArrival = isArrival,
+                            shortThresholdMeters = preferences.vibrateShortMeters.toDouble(),
+                            longThresholdMeters = preferences.vibrateLongMeters.toDouble(),
+                            maneuver = navStep.maneuver.name,
+                            directionalPatterns = preferences.directionalVibration
+                        )
+                        val vibMode = if (turnVibMode.isNotEmpty()) turnVibMode else if (overspeedBuzz) "double" else ""
                         val shouldSleep = sleepPolicy.shouldSleep(
                             nowMs = nowMs,
                             autoScreenOff = preferences.autoScreenOff,
@@ -238,8 +279,8 @@ class BandNavApplication : Application() {
                         }
                         wasSleeping = shouldSleep
                         suspend fun sendVector() = sppClient.sendNavVector(
-                            speedKmh = state.speedKmh,
-                            distance = navStep.formattedDistance(),
+                            speedKmh = displaySpeed,
+                            distance = displayDist,
                             street = navStep.streetName,
                             maneuver = navStep.maneuver.name,
                             vibrate = vibMode.isNotEmpty(),
@@ -249,6 +290,9 @@ class BandNavApplication : Application() {
                             progress = state.turnProgress,
                             sleep = shouldSleep,
                             offRoute = state.isOffRoute,
+                            unit = unitLabel,
+                            overspeed = isOverspeed,
+                            arrowsOnly = arrowsOnly,
                             onLog = { msg -> bleManager.logExternal(msg) }
                         )
                         suspend fun sendMap() = sendDarkMapIfNeeded(
@@ -256,18 +300,19 @@ class BandNavApplication : Application() {
                             headingDegrees = state.headingDegrees,
                             route = state.activeRoute,
                             maneuver = navStep.maneuver.name,
-                            orientation = preferences.bandOrientation
+                            orientation = preferences.bandOrientation,
+                            zoom = preferences.bandMapZoom
                         )
-                        // Skip JPEG render and chunked SPP map upload while sleeping or repeating the 30 m buzz.
+                        // Skip JPEG render and chunked SPP map upload while sleeping, in arrows-only, or buzzing long.
                         sendVector()
                         // The map runs beside this loop so it never holds back arrows and distance.
-                        if (!shouldSleep && vibMode != "long" && mapJob?.isActive != true) {
+                        if (!arrowsOnly && !shouldSleep && vibMode != "long" && mapJob?.isActive != true) {
                             mapJob = launch { sendMap() }
                         }
                         if (serviceRunning) {
                             NavilForegroundService.updateText(
                                 this@BandNavApplication,
-                                "${navStep.formattedDistance()} · ${navStep.streetName}"
+                                "$displayDist · ${navStep.streetName}"
                             )
                         }
                         wasStreaming = true
@@ -281,13 +326,18 @@ class BandNavApplication : Application() {
                         sppClient.launchBandApp { msg -> bleManager.logExternal(msg) }
                         delay(650L)
                     }
+                    val imperial = preferences.imperialUnits
+                    val displaySpeed = formatSpeed(state.speedKmh, imperial)
+                    val unitLabel = speedUnitLabel(imperial)
                     sppClient.sendNavVector(
-                        speedKmh = state.speedKmh,
-                        distance = "${state.speedKmh} km/h",
+                        speedKmh = displaySpeed,
+                        distance = "$displaySpeed $unitLabel",
                         street = "Free ride",
                         maneuver = "STRAIGHT",
                         vibrate = false,
                         orientation = preferences.bandOrientation,
+                        unit = unitLabel,
+                        arrowsOnly = preferences.arrowsOnly,
                         onLog = { msg -> bleManager.logExternal(msg) }
                     )
                     wasStreaming = true
@@ -299,10 +349,13 @@ class BandNavApplication : Application() {
                     wasStreaming = false
                     wasSleeping = false
                     vibrationPolicy.reset()
+                    overspeedPolicy.reset()
                     darkMapPolicy.reset()
                     sleepPolicy.reset()
                     voicePolicy.reset()
                     universalNotifPolicy.reset()
+                    autoSpeedLimitKmh = 0
+                    lastSpeedLimitLookupCoord = null
                     voiceGuidance.stop()
                     universalWatchNotifier.cancel()
                     _latestDarkMap.value = null
@@ -325,7 +378,8 @@ class BandNavApplication : Application() {
         headingDegrees: Float,
         route: com.bandnav.android.model.RouteData?,
         maneuver: String,
-        orientation: String
+        orientation: String,
+        zoom: Int
     ) {
         if (center == null || sppClient.isInstallingRpk || !sppClient.isAuthenticated) return
         val due = darkMapPolicy.shouldSend(
@@ -342,6 +396,7 @@ class BandNavApplication : Application() {
                 route = route,
                 landscape = isLandscape,
                 jpegQuality = 36,
+                zoom = zoom,
                 onTileNeeded = { z, x, y -> missingTiles.add(Triple(z, x, y)) }
             )
         }
@@ -349,6 +404,45 @@ class BandNavApplication : Application() {
         _latestDarkMap.value = frame.bitmap
         if (!sppClient.isInstallingRpk && sppClient.isAuthenticated) {
             sppClient.sendNavFrame(jpegBytes = frame.jpegBytes) { msg -> bleManager.logExternal(msg) }
+        }
+    }
+
+    private fun handleBandCommand(action: String) {
+        when (action) {
+            "cycle_zoom" -> {
+                val next = if (preferences.bandMapZoom >= BandConstants.BAND_MAP_ZOOM_MAX) {
+                    BandConstants.BAND_MAP_ZOOM_MIN
+                } else {
+                    preferences.bandMapZoom + 1
+                }
+                preferences.bandMapZoom = next
+                darkMapPolicy.reset()
+                bleManager.logExternal("Band command: map zoom -> $next")
+            }
+            "toggle_north_up" -> {
+                val next = !preferences.northUpLocked
+                navigationRepository.setNorthUpLocked(next)
+                darkMapPolicy.reset()
+                bleManager.logExternal("Band command: north-up -> $next")
+            }
+            "toggle_arrows_only" -> {
+                val next = !preferences.arrowsOnly
+                preferences.arrowsOnly = next
+                if (!next) darkMapPolicy.reset()
+                bleManager.logExternal("Band command: arrows-only -> $next")
+            }
+        }
+    }
+
+    private fun refreshAutoSpeedLimitIfNeeded(coord: GeoCoord?) {
+        if (coord == null || speedLimitJob?.isActive == true || !MapFrameRenderer.isOnline()) return
+        val prev = lastSpeedLimitLookupCoord
+        if (prev != null && kotlin.math.hypot(coord.latitude - prev.latitude, coord.longitude - prev.longitude) < 0.002) {
+            return
+        }
+        lastSpeedLimitLookupCoord = coord
+        speedLimitJob = appScope.launch(Dispatchers.IO) {
+            RoadSpeedLimitService.lookupKmh(coord)?.let { autoSpeedLimitKmh = it }
         }
     }
 
