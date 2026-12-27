@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 import com.bandnav.android.model.GeoCoord
 import com.bandnav.android.model.TurnManeuver
 import com.bandnav.android.model.formatHudStatus
+import com.bandnav.android.service.AsciiNotificationFormatter
 import com.bandnav.android.service.BandPreferences
 import com.bandnav.android.service.BandScreenSleepPolicy
 import com.bandnav.android.service.DarkMapSyncPolicy
@@ -17,6 +18,10 @@ import com.bandnav.android.service.MiBandSppClient
 import com.bandnav.android.service.NavigationRepository
 import com.bandnav.android.service.NavilForegroundService
 import com.bandnav.android.service.TurnVibrationPolicy
+import com.bandnav.android.service.UniversalNotifPolicy
+import com.bandnav.android.service.UniversalWatchNotifier
+import com.bandnav.android.service.VoiceGuidancePolicy
+import com.bandnav.android.service.VoiceGuidanceService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -35,6 +40,10 @@ class BandNavApplication : Application() {
     private val vibrationPolicy = TurnVibrationPolicy()
     private val darkMapPolicy = DarkMapSyncPolicy()
     private val sleepPolicy = BandScreenSleepPolicy()
+    private val voicePolicy = VoiceGuidancePolicy()
+    private val universalNotifPolicy = UniversalNotifPolicy()
+    private lateinit var voiceGuidance: VoiceGuidanceService
+    private lateinit var universalWatchNotifier: UniversalWatchNotifier
     private var tileFetchJob: Job? = null
     private val _externalNavState = MutableStateFlow(ExternalNavState())
     val externalNavState: StateFlow<ExternalNavState> = _externalNavState.asStateFlow()
@@ -78,6 +87,8 @@ class BandNavApplication : Application() {
             onLog = { msg -> bleManager.logExternal(msg) }
         )
         sppClient = MiBandSppClient(this)
+        voiceGuidance = VoiceGuidanceService(this)
+        universalWatchNotifier = UniversalWatchNotifier(this)
         val connectivity = getSystemService(ConnectivityManager::class.java)
         MapFrameRenderer.isOnline = {
             connectivity.getNetworkCapabilities(connectivity.activeNetwork)
@@ -156,21 +167,66 @@ class BandNavApplication : Application() {
                         wasStreaming = true
                     }
                 } else if (shouldStreamNav) {
+                    val navStep = step!!
+                    val nowMs = System.currentTimeMillis()
+                    val hudStatus = formatHudStatus(
+                        etaSeconds = state.etaSeconds,
+                        remainingMeters = state.remainingDistanceMeters,
+                        isOffRoute = state.isOffRoute,
+                        offRouteMeters = state.offRouteMeters
+                    )
+                    if (preferences.voiceGuidanceEnabled) {
+                        if (state.isOffRoute && voicePolicy.shouldSpeakOffRoute(nowMs)) {
+                            voiceGuidance.speak("Off route, recalculating")
+                        } else if (!state.isOffRoute) {
+                            voicePolicy.resolveTurnPrompt(
+                                maneuver = navStep.maneuver,
+                                distanceMeters = navStep.distanceMeters,
+                                streetName = navStep.streetName
+                            )?.let { voiceGuidance.speak(it) }
+                        }
+                    } else {
+                        voicePolicy.reset()
+                        voiceGuidance.stop()
+                    }
+                    if (preferences.universalNotifEnabled) {
+                        if (universalNotifPolicy.shouldNotify(
+                                nowMs = nowMs,
+                                maneuver = navStep.maneuver,
+                                distanceMeters = navStep.distanceMeters,
+                                streetName = navStep.streetName,
+                                isOffRoute = state.isOffRoute
+                            )
+                        ) {
+                            val (title, body) = AsciiNotificationFormatter.formatTurnCard(
+                                maneuver = navStep.maneuver,
+                                distanceText = navStep.formattedDistance(),
+                                streetName = navStep.streetName,
+                                hudStatus = hudStatus,
+                                isOffRoute = state.isOffRoute,
+                                offRouteMeters = state.offRouteMeters
+                            )
+                            universalWatchNotifier.post(title, body)
+                        }
+                    } else {
+                        universalNotifPolicy.reset()
+                        universalWatchNotifier.cancel()
+                    }
                     if (!sppClient.isAuthenticated && preferences.macAddress != null && preferences.authKeyHex != null) {
                         sppClient.ensureConnected(preferences) { msg -> bleManager.logExternal(msg) }
                     }
-                    if (sppClient.isAuthenticated && step != null) {
+                    if (sppClient.isAuthenticated) {
                         if (!wasStreaming) {
                             sppClient.launchBandApp { msg -> bleManager.logExternal(msg) }
                             delay(650L)
                         }
-                        val maneuverKey = "${step.maneuver.name}_${step.streetName}"
-                        val isArrival = step.maneuver == TurnManeuver.ARRIVE
-                        val vibMode = vibrationPolicy.resolve(step.distanceMeters, maneuverKey, state.speedKmh, isArrival)
+                        val maneuverKey = "${navStep.maneuver.name}_${navStep.streetName}"
+                        val isArrival = navStep.maneuver == TurnManeuver.ARRIVE
+                        val vibMode = vibrationPolicy.resolve(navStep.distanceMeters, maneuverKey, state.speedKmh, isArrival)
                         val shouldSleep = sleepPolicy.shouldSleep(
-                            nowMs = System.currentTimeMillis(),
+                            nowMs = nowMs,
                             autoScreenOff = preferences.autoScreenOff,
-                            distanceToTurnMeters = step.distanceMeters,
+                            distanceToTurnMeters = navStep.distanceMeters,
                             maneuverKey = maneuverKey,
                             isArrival = isArrival,
                             isOffRoute = state.isOffRoute,
@@ -181,17 +237,11 @@ class BandNavApplication : Application() {
                             darkMapPolicy.reset()
                         }
                         wasSleeping = shouldSleep
-                        val hudStatus = formatHudStatus(
-                            etaSeconds = state.etaSeconds,
-                            remainingMeters = state.remainingDistanceMeters,
-                            isOffRoute = state.isOffRoute,
-                            offRouteMeters = state.offRouteMeters
-                        )
                         suspend fun sendVector() = sppClient.sendNavVector(
                             speedKmh = state.speedKmh,
-                            distance = step.formattedDistance(),
-                            street = step.streetName,
-                            maneuver = step.maneuver.name,
+                            distance = navStep.formattedDistance(),
+                            street = navStep.streetName,
+                            maneuver = navStep.maneuver.name,
                             vibrate = vibMode.isNotEmpty(),
                             vibrateMode = vibMode,
                             orientation = preferences.bandOrientation,
@@ -205,7 +255,7 @@ class BandNavApplication : Application() {
                             center = state.location,
                             headingDegrees = state.headingDegrees,
                             route = state.activeRoute,
-                            maneuver = step.maneuver.name,
+                            maneuver = navStep.maneuver.name,
                             orientation = preferences.bandOrientation
                         )
                         // Skip JPEG render and chunked SPP map upload while sleeping or repeating the 30 m buzz.
@@ -217,7 +267,7 @@ class BandNavApplication : Application() {
                         if (serviceRunning) {
                             NavilForegroundService.updateText(
                                 this@BandNavApplication,
-                                "${step.formattedDistance()} · ${step.streetName}"
+                                "${navStep.formattedDistance()} · ${navStep.streetName}"
                             )
                         }
                         wasStreaming = true
@@ -251,6 +301,10 @@ class BandNavApplication : Application() {
                     vibrationPolicy.reset()
                     darkMapPolicy.reset()
                     sleepPolicy.reset()
+                    voicePolicy.reset()
+                    universalNotifPolicy.reset()
+                    voiceGuidance.stop()
+                    universalWatchNotifier.cancel()
                     _latestDarkMap.value = null
                 }
 

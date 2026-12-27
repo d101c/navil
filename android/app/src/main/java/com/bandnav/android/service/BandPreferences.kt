@@ -51,6 +51,14 @@ class BandPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_AVOID_TOLLS, false)
         set(value) = prefs.edit().putBoolean(KEY_AVOID_TOLLS, value).apply()
 
+    var voiceGuidanceEnabled: Boolean
+        get() = prefs.getBoolean(KEY_VOICE_GUIDANCE, false)
+        set(value) = prefs.edit().putBoolean(KEY_VOICE_GUIDANCE, value).apply()
+
+    var universalNotifEnabled: Boolean
+        get() = prefs.getBoolean(KEY_UNIVERSAL_NOTIF, false)
+        set(value) = prefs.edit().putBoolean(KEY_UNIVERSAL_NOTIF, value).apply()
+
     fun applyAppTheme() {
         AppCompatDelegate.setDefaultNightMode(
             if (darkMode) AppCompatDelegate.MODE_NIGHT_YES else AppCompatDelegate.MODE_NIGHT_NO
@@ -77,5 +85,7 @@ class BandPreferences(context: Context) {
         private const val KEY_AUTO_SCREEN_OFF = "auto_screen_off"
         private const val KEY_NORTH_UP_LOCKED = "north_up_locked"
         private const val KEY_AVOID_TOLLS = "avoid_tolls"
+        private const val KEY_VOICE_GUIDANCE = "voice_guidance_enabled"
+        private const val KEY_UNIVERSAL_NOTIF = "universal_notif_enabled"
     }
 }

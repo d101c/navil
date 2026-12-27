@@ -50,6 +50,8 @@ class BandHomeFragment : Fragment() {
         binding.hudNoRouteSwitch.isChecked = app.preferences.hudWithoutRoute
         binding.googleMapsSwitch.isChecked = app.preferences.googleMapsBridge
         binding.autoScreenOffSwitch.isChecked = app.preferences.autoScreenOff
+        binding.voiceGuidanceSwitch.isChecked = app.preferences.voiceGuidanceEnabled
+        binding.universalNotifSwitch.isChecked = app.preferences.universalNotifEnabled
         updateOrientationPills(app.preferences.bandOrientation)
         setupListeners()
         observeState()
@@ -87,6 +89,14 @@ class BandHomeFragment : Fragment() {
 
         binding.autoScreenOffSwitch.setOnCheckedChangeListener { _, checked ->
             app.preferences.autoScreenOff = checked
+        }
+
+        binding.voiceGuidanceSwitch.setOnCheckedChangeListener { _, checked ->
+            app.preferences.voiceGuidanceEnabled = checked
+        }
+
+        binding.universalNotifSwitch.setOnCheckedChangeListener { _, checked ->
+            app.preferences.universalNotifEnabled = checked
         }
 
         binding.googleMapsSwitch.setOnCheckedChangeListener { _, checked ->
@@ -530,6 +540,8 @@ class BandHomeFragment : Fragment() {
         if (!hidden) {
             _binding?.googleMapsSwitch?.isChecked = app.preferences.googleMapsBridge
             _binding?.autoScreenOffSwitch?.isChecked = app.preferences.autoScreenOff
+            _binding?.voiceGuidanceSwitch?.isChecked = app.preferences.voiceGuidanceEnabled
+            _binding?.universalNotifSwitch?.isChecked = app.preferences.universalNotifEnabled
         }
     }
 
