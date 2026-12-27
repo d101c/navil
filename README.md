@@ -72,6 +72,10 @@ flowchart LR
 - **Layar band hemat baterai:** waktu belokan masih lebih dari 120 m, layar band digelapkan dan peta tidak dikirim. Bangun lagi menjelang belokan atau saat keluar rute.
 - **HUD tambahan:** jam tiba dan sisa jarak, banner keluar rute, dan progress bar menuju belokan.
 - **Kompas saat berhenti:** arah peta mengikuti magnetometer waktu pelan atau jalan kaki, dengan opsi North-up.
+- **Voice guidance (opsional, default mati):** panduan suara TTS (`TextToSpeech` di Android, `AVSpeechSynthesizer` di iOS) dengan peringatan 200 m, saat belok (50 m), tiba (35 m), dan keluar rute.
+- **Saved Places & Recents:** simpan Home, Work, dan Favorites satu tap, plus 8 tujuan terakhir otomatis.
+- **Multi-stop touring (`viaPoints`):** tambah atau hapus titik singgah saat rute aktif; rute otomatis dihitung ulang.
+- **Universal Watch Alerts pure-ASCII (opsional, Android):** kirim notifikasi turn-by-turn berformat ASCII murni ke smartwatch lain tanpa glyph rusak.
 
 ## Data & Layanan Publik
 

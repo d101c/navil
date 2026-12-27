@@ -1,6 +1,6 @@
 # Navil Technical Gap & Refactor Backlog
 
-Daftar temuan audit Clean Code, DRY, Scalability, Resilience, dan `antislop-code` (diperbarui 2026-12-26, `v0.9.31`).
+Daftar temuan audit Clean Code, DRY, Scalability, Resilience, dan `antislop-code` (diperbarui 2026-12-27, `v0.9.31`).
 
 ## Selesai
 
@@ -23,6 +23,10 @@ Daftar temuan audit Clean Code, DRY, Scalability, Resilience, dan `antislop-code
 - [x] Teks UI Android & iOS diseragamkan ke bahasa Inggris.
 - [x] Input runner `macos-latest` / `macos-15-intel` di `build-ios.yml`. *Belum dijalankan.*
 - [x] Komentar narasi dan versi usang dibersihkan; string log/error diseragamkan ke bahasa Inggris.
+- [x] Voice guidance TTS (`TextToSpeech` Android, `AVSpeechSynthesizer` iOS; iOS belum dikompilasi) dengan ambang pendekatan 200 m / 50 m / tiba 35 m & cooldown off-route 25 dtk.
+- [x] Saved Places (Home, Work, Favorites) & Recents (maks. 8, dedup case-insensitive + ~20 m) di Android & iOS (iOS belum dikompilasi).
+- [x] Multi-stop touring (`viaPoints`) terhubung ke routing & chip stop yang bisa dihapus di Android & iOS (iOS belum dikompilasi).
+- [x] Universal Watch Alerts pure-ASCII opsional di Android (`navil_universal_watch`, `IMPORTANCE_HIGH`, default mati) + `AsciiNotificationFormatter` parity di iOS.
 
 ---
 
@@ -30,8 +34,8 @@ Daftar temuan audit Clean Code, DRY, Scalability, Resilience, dan `antislop-code
 
 ### Verifikasi
 
-- [ ] **Compile & test iOS.** Perlu macOS: `xcodegen generate`, lalu `xcodebuild test -scheme Navil -destination 'platform=iOS Simulator,name=<simulator>'`. Target `NavilTests` (`iosTests/MiWearProtocolTests.swift`) belum pernah dijalankan, dan CI belum menjalankan test.
-- [ ] **Uji di perangkat (Mi Band 9):** install RPK (Android & iOS), getar belokan (50 m sekali, <=30 m berulang), stream navigasi (termasuk dari tab lain dan layar terkunci), Free ride, preview peta, dan perilaku saat Wi-Fi tanpa internet.
+- [ ] **Compile & test iOS.** Perlu macOS: `xcodegen generate`, lalu `xcodebuild test -scheme Navil -destination 'platform=iOS Simulator,name=<simulator>'`. Target `NavilTests` (termasuk `MiWearProtocolTests.swift` dan `AlertAndPlacesTests.swift`) belum pernah dijalankan, dan CI belum menjalankan test.
+- [ ] **Uji di perangkat (Mi Band 9):** install RPK (Android & iOS), getar belokan (50 m sekali, <=30 m berulang), stream navigasi (termasuk dari tab lain dan layar terkunci), Free ride, preview peta, voice guidance TTS, saved places/multi-stop, universal watch alerts, dan perilaku saat Wi-Fi tanpa internet.
 
 ### Prioritas Menengah
 
