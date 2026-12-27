@@ -8,6 +8,7 @@ struct BandHomeTabView: View {
     @AppStorage(NavilPalette.darkModeKey) private var appDarkMode: Bool = false
     @AppStorage("hud_without_route") private var hudWithoutRoute: Bool = false
     @AppStorage("auto_screen_off") private var autoScreenOff: Bool = true
+    @AppStorage(VoiceGuidanceService.enabledKey) private var voiceGuidanceEnabled: Bool = false
     @AppStorage("band_orientation") private var bandOrientation: String = "portrait"
     @State private var showHowToConnect: Bool = false
 
@@ -116,6 +117,24 @@ struct BandHomeTabView: View {
                         }
                         Spacer()
                         Toggle("", isOn: $autoScreenOff)
+                            .labelsHidden()
+                            .tint(teal)
+                    }
+                    .padding(.vertical, 8)
+
+                    Divider()
+
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Voice guidance")
+                                .font(.caption.bold())
+                                .foregroundStyle(ink)
+                            Text("Spoken turn and off-route alerts")
+                                .font(.caption2)
+                                .foregroundStyle(muted)
+                        }
+                        Spacer()
+                        Toggle("", isOn: $voiceGuidanceEnabled)
                             .labelsHidden()
                             .tint(teal)
                     }

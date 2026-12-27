@@ -6,11 +6,13 @@ import UIKit
 final class BandStreamController {
     private let navEngine: NavigationEngine
     private let bleManager: MiBandBLEManager
+    private let voiceService: VoiceGuidanceService
 
     private var wasStreaming = false
     private var wasSleeping = false
     private var mapTask: Task<Void, Never>?
     private var sleepPolicy = BandScreenSleepPolicy()
+    private var voicePolicy = VoiceGuidancePolicy()
     private var lastShortVibrateKey: String?
     private var lastLongVibrateKey: String?
     private var lastMapLocation: CLLocation?
@@ -20,9 +22,14 @@ final class BandStreamController {
     private var lastMapManeuver: String = ""
     private var lastMapRouteId: ObjectIdentifier?
 
-    init(navEngine: NavigationEngine, bleManager: MiBandBLEManager) {
+    init(
+        navEngine: NavigationEngine,
+        bleManager: MiBandBLEManager,
+        voiceService: VoiceGuidanceService? = nil
+    ) {
         self.navEngine = navEngine
         self.bleManager = bleManager
+        self.voiceService = voiceService ?? VoiceGuidanceService()
     }
 
     private var orientation: String {
@@ -60,6 +67,8 @@ final class BandStreamController {
             await streamNavigation()
         } else if freeRide {
             sleepPolicy.reset()
+            voicePolicy.reset()
+            voiceService.stop()
             wasSleeping = false
             await launchBandAppIfNeeded()
             bleManager.sendNavVector(
@@ -98,6 +107,20 @@ final class BandStreamController {
             resetMapCache()
         }
         wasSleeping = shouldSleep
+
+        if voiceService.isEnabled {
+            if navEngine.isOffRoute {
+                if voicePolicy.shouldSpeakOffRoute(now: Date()) {
+                    voiceService.speak("Off route, recalculating")
+                }
+            } else if let prompt = voicePolicy.promptForStep(
+                maneuver: step.maneuver,
+                distanceMeters: step.distanceMeters,
+                streetName: step.streetName
+            ) {
+                voiceService.speak(prompt)
+            }
+        }
 
         let statusText = HudFormatter.formatStatus(
             etaSeconds: navEngine.etaSeconds,
@@ -158,6 +181,8 @@ final class BandStreamController {
         wasStreaming = false
         wasSleeping = false
         sleepPolicy.reset()
+        voicePolicy.reset()
+        voiceService.stop()
         lastShortVibrateKey = nil
         lastLongVibrateKey = nil
         resetMapCache()
