@@ -18,6 +18,9 @@ struct NavigationTabView: View {
     @State private var bandFrameBytes: Int = 0
     @State private var showBandPreview: Bool = false
     @State private var isRenderingFrame: Bool = false
+    @State private var showFavoritesSheet: Bool = false
+    @State private var showRecentsSheet: Bool = false
+    @State private var placeHintMessage: String?
 
     var body: some View {
         NavigationStack {
@@ -69,28 +72,81 @@ struct NavigationTabView: View {
 
                 if !navEngine.searchResults.isEmpty {
                     List(navEngine.searchResults, id: \.self) { item in
-                        Button {
-                            Task {
-                                navEngine.searchResults = []
-                                query = item.name ?? ""
-                                await navEngine.calculateRoute(to: item)
-                                await refreshBandFrame()
-                            }
-                        } label: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(item.name ?? "Unnamed")
-                                    .font(.headline)
-                                if let addr = item.placemark.title {
-                                    Text(addr)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
+                        HStack(spacing: 8) {
+                            Button {
+                                Task {
+                                    navEngine.searchResults = []
+                                    query = item.name ?? ""
+                                    await navEngine.calculateRoute(to: item)
+                                    await refreshBandFrame()
                                 }
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.name ?? "Unnamed")
+                                        .font(.headline)
+                                    if let addr = item.placemark.title {
+                                        Text(addr)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .buttonStyle(.plain)
+
+                            if navEngine.isNavigating {
+                                Button {
+                                    Task {
+                                        let stop = SavedPlaceEntry.fromMapItem(item)
+                                        navEngine.searchResults = []
+                                        query = ""
+                                        await navEngine.addViaStop(stop)
+                                        await refreshBandFrame()
+                                    }
+                                } label: {
+                                    Label("Add as stop", systemImage: "plus.circle")
+                                        .font(.caption2.bold())
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 5)
+                                        .background(NavilPalette(isDark: darkMode).tealSoft, in: Capsule())
+                                        .foregroundStyle(NavilPalette(isDark: darkMode).teal)
+                                }
+                                .buttonStyle(.borderless)
                             }
                         }
                     }
                     .listStyle(.plain)
                     .frame(maxHeight: 220)
+                }
+
+                SavedPlacesBar(
+                    store: navEngine.savedPlaces,
+                    darkMode: darkMode,
+                    activeDestination: navEngine.activeDestinationPlace,
+                    onSelectPlace: { place in
+                        Task {
+                            query = place.name
+                            await navEngine.calculateRoute(to: place.toMapItem())
+                            await refreshBandFrame()
+                        }
+                    },
+                    onShowFavorites: { showFavoritesSheet = true },
+                    onShowRecents: { showRecentsSheet = true },
+                    onHint: { placeHintMessage = $0 }
+                )
+
+                if let hint = placeHintMessage {
+                    Text(hint)
+                        .font(.caption2)
+                        .foregroundStyle(NavilPalette(isDark: darkMode).muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal)
+                        .padding(.top, 2)
+                }
+
+                if !navEngine.viaPoints.isEmpty {
+                    viaPointsBar
                 }
 
                 if let err = navEngine.errorMessage {
@@ -210,6 +266,13 @@ struct NavigationTabView: View {
                                             .lineLimit(1)
                                     }
                                     Spacer()
+                                    if let activePlace = navEngine.activeDestinationPlace {
+                                        FavoriteToggleButton(
+                                            store: navEngine.savedPlaces,
+                                            place: activePlace,
+                                            activeTint: NavilPalette(isDark: darkMode).teal
+                                        )
+                                    }
                                     Text("\(navEngine.speedKmh) km/h")
                                         .font(.caption.bold())
                                         .padding(.horizontal, 10)
@@ -267,6 +330,36 @@ struct NavigationTabView: View {
                         sendTestVector()
                     },
                     onSendMap: { Task { await sendMapToBand() } }
+                )
+            }
+            .sheet(isPresented: $showFavoritesSheet) {
+                SavedPlacesSheet(
+                    title: "Favorites",
+                    store: navEngine.savedPlaces,
+                    mode: .favorites,
+                    onSelect: { place in
+                        showFavoritesSheet = false
+                        Task {
+                            query = place.name
+                            await navEngine.calculateRoute(to: place.toMapItem())
+                            await refreshBandFrame()
+                        }
+                    }
+                )
+            }
+            .sheet(isPresented: $showRecentsSheet) {
+                SavedPlacesSheet(
+                    title: "Recents",
+                    store: navEngine.savedPlaces,
+                    mode: .recents,
+                    onSelect: { place in
+                        showRecentsSheet = false
+                        Task {
+                            query = place.name
+                            await navEngine.calculateRoute(to: place.toMapItem())
+                            await refreshBandFrame()
+                        }
+                    }
                 )
             }
         }
@@ -395,6 +488,37 @@ struct NavigationTabView: View {
         .padding(.top, 6)
     }
 
+    private var viaPointsBar: some View {
+        let palette = NavilPalette(isDark: darkMode)
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(Array(navEngine.viaPoints.enumerated()), id: \.offset) { index, stop in
+                    Button {
+                        Task {
+                            await navEngine.removeViaStop(at: index)
+                            await refreshBandFrame()
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("Stop \(index + 1) · \(stop.name)")
+                                .lineLimit(1)
+                            Image(systemName: "xmark.circle.fill")
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 28)
+                        .foregroundStyle(palette.teal)
+                        .background(palette.tealSoft, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Remove stop \(stop.name)")
+                }
+            }
+            .padding(.horizontal)
+        }
+        .padding(.top, 6)
+    }
+
     private func refreshBandFrame() async {
         guard let loc = navEngine.userLocation?.coordinate else { return }
         isRenderingFrame = true
@@ -463,6 +587,196 @@ private struct BandPreviewSheet: View {
                 }
             }
             .padding()
+        }
+    }
+}
+
+private struct SavedPlacesBar: View {
+    @ObservedObject var store: SavedPlacesStore
+    let darkMode: Bool
+    let activeDestination: SavedPlaceEntry?
+    let onSelectPlace: (SavedPlaceEntry) -> Void
+    let onShowFavorites: () -> Void
+    let onShowRecents: () -> Void
+    let onHint: (String?) -> Void
+
+    var body: some View {
+        let palette = NavilPalette(isDark: darkMode)
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                slotChip(
+                    title: "Home",
+                    icon: "house.fill",
+                    saved: store.model.home,
+                    palette: palette,
+                    save: { store.setHome($0) }
+                )
+                slotChip(
+                    title: "Work",
+                    icon: "briefcase.fill",
+                    saved: store.model.work,
+                    palette: palette,
+                    save: { store.setWork($0) }
+                )
+                Button {
+                    onHint(nil)
+                    onShowFavorites()
+                } label: {
+                    Label(
+                        store.model.favorites.isEmpty ? "Favorites" : "Favorites (\(store.model.favorites.count))",
+                        systemImage: "star.fill"
+                    )
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 30)
+                    .foregroundStyle(palette.ink)
+                    .background(palette.surface, in: Capsule())
+                    .overlay(Capsule().stroke(palette.border))
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    onHint(nil)
+                    onShowRecents()
+                } label: {
+                    Label("Recents", systemImage: "clock.arrow.circlepath")
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 30)
+                        .foregroundStyle(palette.ink)
+                        .background(palette.surface, in: Capsule())
+                        .overlay(Capsule().stroke(palette.border))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal)
+        }
+        .padding(.top, 6)
+    }
+
+    private func slotChip(
+        title: String,
+        icon: String,
+        saved: SavedPlaceEntry?,
+        palette: NavilPalette,
+        save: @escaping (SavedPlaceEntry?) -> Void
+    ) -> some View {
+        Button {
+            if let saved {
+                onHint(nil)
+                onSelectPlace(saved)
+            } else if let activeDestination {
+                save(activeDestination)
+                onHint("Saved \(activeDestination.name) as \(title).")
+            } else {
+                onHint("Start a route first, then tap \(title) to save it.")
+            }
+        } label: {
+            Label(title, systemImage: icon)
+                .font(.caption2.weight(.semibold))
+                .padding(.horizontal, 10)
+                .frame(minHeight: 30)
+                .foregroundStyle(saved != nil ? palette.teal : palette.ink)
+                .background(saved != nil ? palette.tealSoft : palette.surface, in: Capsule())
+                .overlay(Capsule().stroke(saved != nil ? palette.teal : palette.border))
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            if let activeDestination {
+                Button("Save \(activeDestination.name) as \(title)") {
+                    save(activeDestination)
+                    onHint("Saved \(activeDestination.name) as \(title).")
+                }
+            }
+            if saved != nil {
+                Button("Clear \(title)", role: .destructive) {
+                    save(nil)
+                    onHint(nil)
+                }
+            }
+        }
+    }
+}
+
+private struct FavoriteToggleButton: View {
+    @ObservedObject var store: SavedPlacesStore
+    let place: SavedPlaceEntry
+    let activeTint: Color
+
+    var body: some View {
+        let saved = store.isFavorite(place)
+        Button {
+            store.toggleFavorite(place)
+        } label: {
+            Image(systemName: saved ? "star.fill" : "star")
+                .font(.subheadline.bold())
+                .foregroundStyle(saved ? activeTint : .white.opacity(0.85))
+                .frame(width: 30, height: 30)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(saved ? "Remove favorite" : "Save favorite")
+    }
+}
+
+private struct SavedPlacesSheet: View {
+    enum Mode {
+        case favorites
+        case recents
+    }
+
+    let title: String
+    @ObservedObject var store: SavedPlacesStore
+    let mode: Mode
+    let onSelect: (SavedPlaceEntry) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    private var entries: [SavedPlaceEntry] {
+        mode == .favorites ? store.model.favorites : store.model.recents
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if entries.isEmpty {
+                    Text(mode == .favorites ? "No saved favorites yet." : "No recent searches yet.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .padding()
+                } else {
+                    List(entries) { entry in
+                        Button {
+                            onSelect(entry)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(entry.name)
+                                    .font(.headline)
+                                    .foregroundStyle(.primary)
+                                if !entry.subtitle.isEmpty {
+                                    Text(entry.subtitle)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                        }
+                        .swipeActions(edge: .trailing) {
+                            if mode == .favorites {
+                                Button("Remove", role: .destructive) {
+                                    store.toggleFavorite(entry)
+                                }
+                            }
+                        }
+                    }
+                    .listStyle(.plain)
+                }
+            }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { dismiss() }
+                }
+            }
         }
     }
 }

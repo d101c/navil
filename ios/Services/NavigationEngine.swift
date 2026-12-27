@@ -59,6 +59,10 @@ final class NavigationEngine: NSObject, ObservableObject {
     @Published private(set) var travelMode = TravelMode(rawValue: UserDefaults.standard.string(forKey: "travel_mode") ?? "") ?? .motor
     @Published private(set) var avoidTolls: Bool = UserDefaults.standard.bool(forKey: "avoid_tolls")
     @Published private(set) var northUpLocked: Bool = UserDefaults.standard.bool(forKey: "north_up_locked")
+    @Published private(set) var viaPoints: [SavedPlaceEntry] = []
+    @Published private(set) var activeDestinationPlace: SavedPlaceEntry?
+
+    let savedPlaces: SavedPlacesStore
 
     private var hasCourse = false
     private var currentSpeedMs: Double = 0
@@ -76,7 +80,8 @@ final class NavigationEngine: NSObject, ObservableObject {
     private var routeRequestId = 0
     private var simulationTask: Task<Void, Never>?
 
-    override init() {
+    init(savedPlaces: SavedPlacesStore? = nil) {
+        self.savedPlaces = savedPlaces ?? SavedPlacesStore()
         super.init()
         locationManager.delegate = self
         locationManager.desiredAccuracy = kCLLocationAccuracyBestForNavigation
@@ -324,7 +329,10 @@ final class NavigationEngine: NSObject, ObservableObject {
         do {
             let route = try await fetchRoute(from: origin, to: destination)
             guard requestId == routeRequestId else { return }
+            let place = SavedPlaceEntry.fromMapItem(destination)
             activeDestination = destination
+            activeDestinationPlace = place
+            savedPlaces.recordRecent(place)
             activeRoute = route
             destinationName = destination.name ?? "Destination"
             offRouteStreak = 0
@@ -359,6 +367,30 @@ final class NavigationEngine: NSObject, ObservableObject {
         updateCurrentStep()
     }
 
+    func addViaStop(_ place: SavedPlaceEntry) async {
+        guard !viaPoints.contains(where: { $0.matches(place) }) else { return }
+        viaPoints.append(place)
+        if let destination = activeDestination {
+            await calculateRoute(to: destination)
+        }
+    }
+
+    func removeViaStop(at index: Int) async {
+        guard viaPoints.indices.contains(index) else { return }
+        viaPoints.remove(at: index)
+        if let destination = activeDestination {
+            await calculateRoute(to: destination)
+        }
+    }
+
+    func clearViaStops() async {
+        guard !viaPoints.isEmpty else { return }
+        viaPoints.removeAll()
+        if let destination = activeDestination {
+            await calculateRoute(to: destination)
+        }
+    }
+
     private func fetchRoute(from origin: CLLocationCoordinate2D, to destination: MKMapItem) async throws -> NavRoute {
         let target = destination.placemark.coordinate
         let name = destination.name ?? "Destination"
@@ -367,7 +399,8 @@ final class NavigationEngine: NSObject, ObservableObject {
             to: target,
             destinationName: name,
             mode: travelMode,
-            avoidTolls: avoidTolls
+            avoidTolls: avoidTolls,
+            viaPoints: viaPoints.map(\.coordinate)
         )
     }
 
@@ -377,6 +410,8 @@ final class NavigationEngine: NSObject, ObservableObject {
         isNavigating = false
         isRerouting = false
         activeDestination = nil
+        activeDestinationPlace = nil
+        viaPoints.removeAll()
         activeRoute = nil
         currentStep = nil
         destinationName = ""
