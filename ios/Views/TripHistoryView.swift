@@ -2,17 +2,31 @@ import SwiftUI
 
 struct TripHistoryView: View {
     @ObservedObject var store: TripHistoryStore
+    @AppStorage(NavilPalette.darkModeKey) private var appDarkMode: Bool = false
     @Environment(\.dismiss) private var dismiss
+
+    private var palette: NavilPalette { NavilPalette(isDark: appDarkMode) }
 
     var body: some View {
         NavigationStack {
             Group {
                 if store.trips.isEmpty {
-                    ContentUnavailableView(
-                        "No Trips Recorded",
-                        systemImage: "map",
-                        description: Text("Tap Record on the Navigate screen to track distance, speed, climb, and export GPX 1.1.")
-                    )
+                    VStack(spacing: 12) {
+                        Image(systemName: "map")
+                            .font(.system(size: 36, weight: .regular))
+                            .foregroundStyle(palette.muted)
+                            .accessibilityHidden(true)
+                        Text("No recorded trips yet.")
+                            .font(.headline)
+                            .foregroundStyle(palette.ink)
+                        Text("Tap Record on Navigate to save your first ride.")
+                            .font(.subheadline)
+                            .foregroundStyle(palette.muted)
+                            .multilineTextAlignment(.center)
+                    }
+                    .padding(32)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(palette.pageBg)
                 } else {
                     List {
                         ForEach(store.trips) { trip in
@@ -21,6 +35,8 @@ struct TripHistoryView: View {
                             } label: {
                                 tripRow(trip)
                             }
+                            .listRowBackground(palette.surface)
+                            .listRowSeparatorTint(palette.border)
                         }
                         .onDelete { offsets in
                             for index in offsets {
@@ -29,6 +45,8 @@ struct TripHistoryView: View {
                         }
                     }
                     .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                    .background(palette.pageBg)
                 }
             }
             .navigationTitle("Trip History")
@@ -36,40 +54,44 @@ struct TripHistoryView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close") { dismiss() }
+                        .foregroundStyle(palette.teal)
                 }
             }
         }
+        .preferredColorScheme(appDarkMode ? .dark : .light)
     }
 
     private func tripRow(_ trip: TripRecord) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
                 Text(trip.title)
-                    .font(.headline)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(palette.ink)
                     .lineLimit(1)
                 Spacer()
                 Text(trip.modeLabel)
-                    .font(.caption2.bold())
+                    .font(.caption2.weight(.semibold))
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
-                    .background(Color.teal.opacity(0.15), in: Capsule())
-                    .foregroundStyle(.teal)
+                    .background(palette.tealSoft, in: Capsule())
+                    .foregroundStyle(palette.teal)
             }
             HStack(spacing: 12) {
                 Text(formatDistance(trip.distanceMeters))
                 Text(TripHistoryStore.formatCompactDuration(trip.durationSeconds))
-                Text(String(format: "%.1f km/h avg", trip.avgSpeedKmh))
+                Text(String(format: "%.1f km/h", trip.avgSpeedKmh))
                 if trip.climbMeters > 0 {
                     Text("+\(trip.climbMeters) m")
                 }
             }
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(palette.muted)
+
             Text(formatDate(trip.startTimeMs))
                 .font(.caption2)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(palette.muted)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 6)
     }
 
     private func formatDistance(_ meters: Double) -> String {
@@ -90,8 +112,11 @@ struct TripHistoryView: View {
 private struct TripDetailView: View {
     let trip: TripRecord
     @ObservedObject var store: TripHistoryStore
+    @AppStorage(NavilPalette.darkModeKey) private var appDarkMode: Bool = false
     @State private var editedTitle: String
     @State private var showRenameAlert = false
+
+    private var palette: NavilPalette { NavilPalette(isDark: appDarkMode) }
 
     init(trip: TripRecord, store: TripHistoryStore) {
         self.trip = trip
@@ -117,79 +142,91 @@ private struct TripDetailView: View {
 
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                summaryGrid
+                summaryCard
 
                 if !badges.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Highlights")
-                            .font(.headline)
-                        ForEach(badges) { badge in
-                            HStack(spacing: 12) {
-                                Text(badge.icon)
-                                    .font(.title3)
-                                    .frame(width: 32, height: 32)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(badge.title)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                    Text(badge.value)
-                                        .font(.subheadline.bold())
-                                    Text(badge.subtitle)
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
+                        NavilSectionHeader(title: "Highlights", palette: palette)
+                        VStack(spacing: 0) {
+                            ForEach(Array(badges.enumerated()), id: \.element.id) { index, badge in
+                                NavilRow(palette: palette, showsDivider: index < badges.count - 1) {
+                                    HStack(spacing: 12) {
+                                        Image(systemName: symbolForBadge(badge.title))
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(palette.teal)
+                                            .frame(width: 32, height: 32)
+                                            .background(palette.tealSoft, in: Circle())
+                                            .accessibilityHidden(true)
+
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(badge.title)
+                                                .font(.caption)
+                                                .foregroundStyle(palette.muted)
+                                            Text(badge.value)
+                                                .font(.subheadline.weight(.semibold).monospacedDigit())
+                                                .foregroundStyle(palette.ink)
+                                            Text(badge.subtitle)
+                                                .font(.caption2)
+                                                .foregroundStyle(palette.muted)
+                                        }
+                                        Spacer()
+                                    }
                                 }
-                                Spacer()
                             }
-                            .padding(10)
-                            .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
                         }
+                        .padding(.horizontal, 16)
+                        .navilCard(palette: palette)
                     }
                 }
 
                 if !splits.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Kilometer Splits")
-                            .font(.headline)
-                        ForEach(splits) { split in
-                            HStack {
-                                Text("KM \(split.kmIndex)")
-                                    .font(.caption.bold())
-                                    .frame(width: 48, alignment: .leading)
-                                Text(String(format: "%.2f km", split.distanceMeters / 1000.0))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                Spacer()
-                                Text(TripHistoryStore.formatCompactDuration(split.durationSeconds))
-                                    .font(.caption.monospacedDigit())
-                                Text(String(format: "%.1f km/h", split.avgSpeedKmh))
-                                    .font(.caption.bold().monospacedDigit())
-                                    .frame(width: 68, alignment: .trailing)
-                                if split.climbMeters > 0 {
-                                    Text("+\(split.climbMeters)m")
-                                        .font(.caption2.monospacedDigit())
-                                        .foregroundStyle(.orange)
-                                        .frame(width: 44, alignment: .trailing)
+                        NavilSectionHeader(title: "Kilometer Splits", palette: palette)
+                        VStack(spacing: 0) {
+                            ForEach(Array(splits.enumerated()), id: \.element.id) { index, split in
+                                NavilRow(palette: palette, showsDivider: index < splits.count - 1) {
+                                    HStack {
+                                        Text("KM \(split.kmIndex)")
+                                            .font(.caption.weight(.semibold).monospacedDigit())
+                                            .foregroundStyle(palette.ink)
+                                            .frame(width: 48, alignment: .leading)
+                                        Text(String(format: "%.2f km", split.distanceMeters / 1000.0))
+                                            .font(.caption.monospacedDigit())
+                                            .foregroundStyle(palette.muted)
+                                        Spacer()
+                                        Text(TripHistoryStore.formatCompactDuration(split.durationSeconds))
+                                            .font(.caption.monospacedDigit())
+                                            .foregroundStyle(palette.muted)
+                                        Text(String(format: "%.1f km/h", split.avgSpeedKmh))
+                                            .font(.caption.weight(.semibold).monospacedDigit())
+                                            .foregroundStyle(palette.ink)
+                                            .frame(width: 68, alignment: .trailing)
+                                        if split.climbMeters > 0 {
+                                            Text("+\(split.climbMeters)m")
+                                                .font(.caption2.monospacedDigit())
+                                                .foregroundStyle(palette.warning)
+                                                .frame(width: 44, alignment: .trailing)
+                                        }
+                                    }
                                 }
                             }
-                            .padding(.vertical, 4)
-                            Divider()
                         }
+                        .padding(.horizontal, 16)
+                        .navilCard(palette: palette)
                     }
                 }
 
                 if let url = gpxShareURL {
                     ShareLink(item: url) {
                         Label("Export GPX 1.1", systemImage: "square.and.arrow.up")
-                            .font(.subheadline.bold())
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 10)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.teal)
+                    .buttonStyle(NavilPrimaryButtonStyle(palette: palette))
                 }
             }
-            .padding()
+            .padding(16)
         }
+        .background(palette.pageBg)
         .navigationTitle(trip.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -198,6 +235,7 @@ private struct TripDetailView: View {
                     editedTitle = trip.title
                     showRenameAlert = true
                 }
+                .foregroundStyle(palette.teal)
             }
         }
         .alert("Rename Trip", isPresented: $showRenameAlert) {
@@ -209,28 +247,38 @@ private struct TripDetailView: View {
         }
     }
 
-    private var summaryGrid: some View {
-        let cols = [GridItem(.flexible()), GridItem(.flexible())]
-        return LazyVGrid(columns: cols, spacing: 10) {
-            statCard(title: "Distance", value: String(format: "%.2f km", trip.distanceMeters / 1000.0))
-            statCard(title: "Duration", value: TripHistoryStore.formatCompactDuration(trip.durationSeconds))
-            statCard(title: "Avg Speed", value: String(format: "%.1f km/h", trip.avgSpeedKmh))
-            statCard(title: "Max Speed", value: "\(trip.maxSpeedKmh) km/h")
-            statCard(title: "Climb", value: "+\(trip.climbMeters) m")
-            statCard(title: "Descent", value: "-\(trip.descentMeters) m")
+    private var summaryCard: some View {
+        let cols = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+        return LazyVGrid(columns: cols, spacing: 12) {
+            statCell(title: "Distance", value: String(format: "%.2f km", trip.distanceMeters / 1000.0))
+            statCell(title: "Duration", value: TripHistoryStore.formatCompactDuration(trip.durationSeconds))
+            statCell(title: "Avg Speed", value: String(format: "%.1f km/h", trip.avgSpeedKmh))
+            statCell(title: "Max Speed", value: "\(trip.maxSpeedKmh) km/h")
+            statCell(title: "Climb", value: "+\(trip.climbMeters) m")
+            statCell(title: "Descent", value: "-\(trip.descentMeters) m")
         }
+        .padding(16)
+        .navilCard(palette: palette)
     }
 
-    private func statCard(title: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+    private func statCell(title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
             Text(title)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.muted)
             Text(value)
                 .font(.headline.monospacedDigit())
+                .foregroundStyle(palette.ink)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func symbolForBadge(_ title: String) -> String {
+        let lower = title.lowercased()
+        if lower.contains("speed") || lower.contains("fast") { return "speedometer" }
+        if lower.contains("climb") || lower.contains("elev") || lower.contains("hill") { return "mountain.2" }
+        if lower.contains("dist") || lower.contains("long") { return "flag" }
+        if lower.contains("time") || lower.contains("dur") { return "timer" }
+        return "rosette"
     }
 }
