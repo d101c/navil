@@ -40,7 +40,7 @@ class BandPreferences(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_DARK_MODE, value).apply()
 
     var autoScreenOff: Boolean
-        get() = prefs.getBoolean(KEY_AUTO_SCREEN_OFF, true)
+        get() = prefs.getBoolean(KEY_AUTO_SCREEN_OFF, false)
         set(value) = prefs.edit().putBoolean(KEY_AUTO_SCREEN_OFF, value).apply()
 
     var northUpLocked: Boolean

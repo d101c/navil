@@ -18,15 +18,15 @@ object BandConstants {
     const val TURN_NEARBY_METERS = 30.0
     const val TURN_PASSED_MARGIN_METERS = 10.0
 
-    const val MAP_REFRESH_METERS = 10f
+    const val MAP_REFRESH_METERS = 5f
     // Every 360 bytes of JPEG add one chunk to the upload.
     const val MAP_MAX_BYTES = 2_000
-    const val MAP_REFRESH_HEADING_DEGREES = 15f
-    const val MAP_REFRESH_INTERVAL_MS = 12_000L
+    const val MAP_REFRESH_HEADING_DEGREES = 10f
+    const val MAP_REFRESH_INTERVAL_MS = 5_000L
 
     const val STREAM_INTERVAL_MS = 800L
 
-    const val AUTO_SLEEP_WAKE_TURN_METERS = 120.0
+    const val AUTO_SLEEP_WAKE_TURN_METERS = 200.0
     const val AUTO_SLEEP_GRACE_MS = 10_000L
     const val COMPASS_MAX_SPEED_MS = 1.5f
     const val COMPASS_MIN_PUSH_INTERVAL_MS = 500L
