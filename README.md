@@ -8,7 +8,7 @@
   </p>
 
   <p>
-    <img src="https://img.shields.io/badge/Mi%20Band%209-Vela%20RPK%20v0.9.31-0F766E?style=flat-square" alt="Vela RPK v0.9.31" />
+    <img src="https://img.shields.io/badge/Mi%20Band%209-Vela%20RPK%20v0.9.33-0F766E?style=flat-square" alt="Vela RPK v0.9.33" />
     <img src="https://img.shields.io/badge/Android-Kotlin%20%7C%20SPP%20ch.5-18181B?style=flat-square" alt="Android Kotlin SPP" />
     <img src="https://img.shields.io/badge/iOS%2018-SwiftUI%20%7C%20BLE%20V2-18181B?style=flat-square" alt="iOS 18 SwiftUI BLE V2" />
     <img src="https://img.shields.io/badge/License-MIT-71717A?style=flat-square" alt="MIT License" />
@@ -55,13 +55,14 @@ flowchart LR
 
 | Komponen | Direktori | Transport | Versi / Build |
 | :--- | :--- | :--- | :--- |
-| Android app | `android/` | Classic BT SPP (channel 5) | `gradle assembleDebug` |
-| iOS 18 app | `ios/`, `project.yml` | BLE V2 (`005E` / `005F`) | `Navil-0.9.31-unsigned.ipa` (GitHub Actions) |
-| Vela Quick App | `band-app/` | `system.interconnect` | `v0.9.31` (`aiot build`, sudah dibundle di app) |
+| Android app | `android/` | Classic BT SPP (channel 5) | `gradle assembleDebug` (`com.navil.android`, `0.9.33`) |
+| iOS 18 app | `ios/`, `project.yml` | BLE V2 (`005E` / `005F`) | `Navil-0.9.33-unsigned.ipa` (GitHub Actions) |
+| Vela Quick App | `band-app/` | `system.interconnect` | `v0.9.33` (`aiot build`, sudah dibundle di app) |
 
 ## Fitur
 
-- **HUD 2 segmen (Portrait & Landscape):** panah belokan besar dengan background dark map heading-up yang sudah di-zoom, kecepatan (`km/h`), jarak, jam, dan tampilan **Standby** waktu belum ada rute aktif. Mode Landscape pakai sprite PNG pra-rotasi `-90°` supaya angka dan teks tetap tajam.
+- **HUD 2 segmen (Portrait & Landscape):** panah belokan besar dengan background dark map heading-up (`192x208` JPEG, cap `2 KB`), kecepatan (`km/h` / `mph`), jarak, jam, dan tampilan **Standby** waktu belum ada rute aktif. Mode Landscape memakai layout cockpit 2 kolom (`panah + badge exit bundaran / jarak` | `speed / jam`) tanpa ikon baterai, **66 sprite PNG RGBA** dengan kerning rapat (`tools/generate_band_sprites.py`), dan **progress ring 4 milestone** mengelilingi bezel pill (`#2dd4bf` → `#38bdf8` → `#fbbf24` → `#34d399`; merah saat overspeed, amber saat off-route).
+- **Streaming low-latency:** wakeup event-driven di iOS (`Async`/`CheckedContinuation`, `activityType` sesuai mode, delta `vec` JSON untuk muat 1 BLE write, priority queue `vec`/`call` di atas chunk `jc`), pelepasan `streamMutex` antar chunk di Android SPP, keepalive `status=1` tiap `20 s`, mid-frame abort upload peta basi, cache kualitas JPEG, skip peta identik, cooldown min-gap `1 s` untuk refresh non-belokan, serta 3-slot rotating filename (`m_0/m_1/m_2.jpg`) + watchdog `8 s` di band.
 - **Install / Update RPK sekali tap:** file `navil.rpk` terbaru sudah langsung dibundle di dalam app Android (`assets/navil.rpk`) dan iOS (`Resources/navil.rpk`), jadi tidak perlu pilih file manual lagi.
 - **Getar 2 tahap sebelum belok:** band getar pendek waktu jarak `<= 50 m`, lalu getar panjang waktu `<= 25 m` (sekali di tiap belokan).
 - **Google Maps Mode:** di Android, Navil bisa langsung ambil arah belokan dan jarak dari notifikasi Google Maps yang sedang aktif. Di iOS, tinggal paste link atau koordinat Google Maps untuk dihitung lewat MapKit.
@@ -69,7 +70,7 @@ flowchart LR
 - **5 mode rute tanpa API key:** Motor (tanpa tol), Car (opsi hindari tol), Cycle, Hike, dan Walk lewat Valhalla, plus satu rute alternatif. OSRM hanya jadi cadangan untuk Walk dan Car yang mengizinkan tol.
 - **Pencarian saat mengetik:** Photon dengan bias lokasi, cadangan Nominatim (Indonesia dulu, lalu global).
 - **Cache peta (Android):** tile yang pernah dilihat disimpan di disk (maks. 200 MB) dan dipakai bersama peta HP dan peta band. Area yang belum pernah dilihat tetap butuh sinyal.
-- **Layar band hemat baterai:** waktu belokan masih lebih dari 120 m, layar band digelapkan dan peta tidak dikirim. Bangun lagi menjelang belokan atau saat keluar rute.
+- **Layar band hemat baterai (opsional, default mati):** jika toggle **Auto screen-off** diaktifkan, layar band digelapkan saat belokan masih lebih dari `200 m` dan bangun lagi menjelang belokan atau saat keluar rute. Default mati agar peta tetap live di jalan lurus (`5 m` / `10°` / `5 s`, min-gap `1 s`).
 - **HUD tambahan:** jam tiba dan sisa jarak, banner keluar rute, dan progress bar menuju belokan.
 - **Kompas saat berhenti:** arah peta mengikuti magnetometer waktu pelan atau jalan kaki, dengan opsi North-up.
 - **Voice guidance (opsional, default mati):** panduan suara TTS (`TextToSpeech` di Android, `AVSpeechSynthesizer` di iOS) dengan peringatan 200 m, saat belok (50 m), tiba (35 m), dan keluar rute.
@@ -121,7 +122,7 @@ Setup ini cukup sekali. Waktu app dibuka lagi, Navil otomatis konek ulang pakai 
 
 ### 4. Install Quick App (`.rpk`) ke band
 
-File `navil.rpk` (`v0.9.31`) sudah langsung ikut di dalam aplikasi. Di tab **Band**, cukup tap **Install / Update RPK** dan tunggu proses upload chunk selesai.
+File `navil.rpk` (`v0.9.33`) sudah langsung ikut di dalam aplikasi. Di tab **Band**, cukup tap **Install / Update RPK** dan tunggu proses upload chunk selesai.
 
 Kalau mau build ulang `.rpk` sendiri dari source:
 
@@ -130,7 +131,7 @@ cd band-app
 ./node_modules/.bin/aiot build
 ```
 
-Hasilnya ada di `band-app/dist/com.bandnav.band.debug.0.9.31.rpk`. Copy ke `android/app/src/main/assets/navil.rpk` dan `ios/Resources/navil.rpk` sebelum build ulang app.
+Hasilnya ada di `band-app/dist/com.bandnav.band.debug.0.9.33.rpk`. Copy ke `android/app/src/main/assets/navil.rpk` dan `ios/Resources/navil.rpk` sebelum build ulang app.
 
 ### 5. Mulai navigasi
 
@@ -157,7 +158,7 @@ Hasilnya ada di `band-app/dist/com.bandnav.band.debug.0.9.31.rpk`. Copy ke `andr
 | `android/.../service/MapFrameRenderer.kt` | Renderer dark map heading-up untuk segmen atas Mi Band 9 |
 | `android/.../data/` | Klien pencarian tempat (Photon, Nominatim) dan routing (Valhalla, OSRM) tanpa API key |
 | `android/.../ui/` | UI Android (`BandHomeFragment`, `NavigationFragment`, `BandSetupFragment`, `MainActivity`) |
-| `band-app/` | Xiaomi Vela Quick App (`v0.9.31`, package `com.bandnav.band`, panah & sprite landscape di `src/common/`) |
+| `band-app/` | Xiaomi Vela Quick App (`v0.9.33`, package `com.bandnav.band`, 66 sprite RGBA & panah landscape di `src/common/`) |
 | `ios/` dan `project.yml` | Aplikasi iOS 18 (SwiftUI, XcodeGen, BLE V2 `005E` / `005F`, installer RPK via Mass channel) |
 | `.github/workflows/build-ios.yml` | Workflow GitHub Actions buat build unsigned `.ipa` (manual atau via tag `v*`) |
 
