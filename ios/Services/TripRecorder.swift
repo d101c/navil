@@ -252,9 +252,9 @@ final class TripRecorder {
             "    <trkseg>"
         ]
         for p in snapshot {
-            var line = String(format: Locale(identifier: "en_US_POSIX"), "      <trkpt lat=\"%.6f\" lon=\"%.6f\">", p.lat, p.lon)
+            var line = String(format: "      <trkpt lat=\"%.6f\" lon=\"%.6f\">", locale: Locale(identifier: "en_US_POSIX"), p.lat, p.lon)
             if p.eleM.isFinite {
-                line += String(format: Locale(identifier: "en_US_POSIX"), "<ele>%.1f</ele>", p.eleM)
+                line += String(format: "<ele>%.1f</ele>", locale: Locale(identifier: "en_US_POSIX"), p.eleM)
             }
             let date = Date(timeIntervalSince1970: Double(p.timestampMs) / 1000.0)
             line += "<time>\(iso.string(from: date))</time></trkpt>"

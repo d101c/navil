@@ -226,7 +226,7 @@ final class TripHistoryStore: ObservableObject {
                 icon: "⚡",
                 title: "Top Speed",
                 value: "\(record.maxSpeedKmh) km/h",
-                subtitle: String(format: Locale(identifier: "en_US_POSIX"), "Avg %.1f km/h", record.avgSpeedKmh),
+                subtitle: String(format: "Avg %.1f km/h", locale: Locale(identifier: "en_US_POSIX"), record.avgSpeedKmh),
                 accentColorHex: "#00E5FF"
             )
         )
@@ -263,10 +263,10 @@ final class TripHistoryStore: ObservableObject {
         let m = (s % 3600) / 60
         let sec = s % 60
         if h > 0 {
-            return String(format: Locale(identifier: "en_US_POSIX"), "%lldh %02lldm", h, m)
+            return String(format: "%lldh %02lldm", locale: Locale(identifier: "en_US_POSIX"), h, m)
         }
         if m > 0 {
-            return String(format: Locale(identifier: "en_US_POSIX"), "%lldm %02llds", m, sec)
+            return String(format: "%lldm %02llds", locale: Locale(identifier: "en_US_POSIX"), m, sec)
         }
         return "\(sec)s"
     }
