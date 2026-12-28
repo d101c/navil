@@ -97,9 +97,7 @@
       <div if="{{!arrowsOnly}}" class="l-bg-wrap" onclick="cycleZoom">
         <image if="{{showMapImage}}" class="top-map-landscape" src="{{mapSrc}}"></image>
       </div>
-      <div if="{{!arrowsOnly}}" class="l-progress-rail">
-        <div for="{{landProgSegs}}" style="width:{{$item.w}}px;height:4px;background-color:{{$item.color}};"></div>
-      </div>
+      <div if="{{!arrowsOnly}}" class="l-seam"></div>
       <div if="{{!arrowsOnly}}" class="l-bottom-card">
         <!-- 90deg CCW mapping: physical flex-direction:column runs L->R (Left col / Right col); physical row runs Bottom->Top -->
         <div class="l-col-left">
@@ -135,9 +133,7 @@
             <image for="{{distSprites}}" style="width:{{$item.w}}px;height:{{$item.h}}px;" src="{{$item.src}}"></image>
           </div>
         </div>
-        <div class="l-ao-progress-rail">
-          <div for="{{landAoProgSegs}}" style="width:{{$item.w}}px;height:4px;background-color:{{$item.color}};"></div>
-        </div>
+        <div class="l-ao-divider"></div>
         <div class="l-ao-right">
           <div class="l-ao-clock-zone" onclick="toggleNorthUp">
             <image for="{{clockSprites}}" style="width:{{$item.w}}px;height:{{$item.h}}px;" src="{{$item.src}}"></image>
@@ -150,6 +146,9 @@
             </div>
           </div>
         </div>
+      </div>
+      <div if="{{showProgress}}" class="l-horiz-progress-rail">
+        <div for="{{landProgSegs}}" style="width:4px;height:{{$item.w}}px;background-color:{{$item.color}};"></div>
       </div>
     </stack>
 
@@ -347,7 +346,6 @@ export default {
     showMapImage: false,
     showProgress: false,
     landProgSegs: [],
-    landAoProgSegs: [],
     portProgSegs: [],
     isSleeping: false,
     isIdle: true,
@@ -459,7 +457,6 @@ export default {
         this._progMode = 'gradient'
         this._lastProgKey = ''
         this.landProgSegs = []
-        this.landAoProgSegs = []
         this.portProgSegs = []
         this._lastNavStatus = 'Live'
         this._pStreet = ''
@@ -878,15 +875,11 @@ export default {
     this.setScreenKeepOn(false, true)
   },
   syncProgressBars(force) {
-    const key = `${this.showLandscape ? 'L' : 'P'}_${this.arrowsOnly ? 'A' : 'M'}_${this._progPct}_${this._progMode}`
+    const key = `${this.showLandscape ? 'L' : 'P'}_${this._progPct}_${this._progMode}`
     if (!force && key === this._lastProgKey) return
     this._lastProgKey = key
     if (this.showLandscape) {
-      if (this.arrowsOnly) {
-        this.landAoProgSegs = buildProgressSegments(this._progPct, 136, this._progMode)
-      } else {
-        this.landProgSegs = buildProgressSegments(this._progPct, 192, this._progMode)
-      }
+      this.landProgSegs = buildProgressSegments(this._progPct, 298, this._progMode)
     } else if (this.showPortrait) {
       this.portProgSegs = buildProgressSegments(this._progPct, 140, this._progMode)
     }
@@ -1278,28 +1271,36 @@ export default {
   margin-left: 0px;
   margin-top: 0px;
   width: 192px;
-  height: 208px;
+  height: 210px;
   background-color: #09090b;
 }
 .top-map-landscape {
   width: 192px;
-  height: 208px;
+  height: 210px;
 }
-.l-progress-rail {
+.l-seam {
   margin-left: 0px;
-  margin-top: 208px;
+  margin-top: 210px;
   width: 192px;
-  height: 4px;
+  height: 1px;
   background-color: #27272a;
-  flex-direction: row;
+}
+.l-horiz-progress-rail {
+  margin-left: 6px;
+  margin-top: 96px;
+  width: 4px;
+  height: 298px;
+  border-radius: 2px;
+  background-color: #27272a;
+  flex-direction: column;
   align-items: center;
   justify-content: flex-start;
 }
 .l-bottom-card {
   margin-left: 0px;
-  margin-top: 212px;
+  margin-top: 211px;
   width: 192px;
-  height: 278px;
+  height: 279px;
   background-color: #09090b;
   flex-direction: column;
   align-items: center;
@@ -1342,7 +1343,7 @@ export default {
 }
 .l-col-right {
   width: 192px;
-  height: 108px;
+  height: 109px;
   flex-direction: row;
   align-items: center;
   justify-content: center;
@@ -1530,18 +1531,14 @@ export default {
   align-items: center;
   justify-content: center;
 }
-.l-ao-progress-rail {
-  width: 136px;
-  height: 4px;
-  border-radius: 2px;
+.l-ao-divider {
+  width: 126px;
+  height: 1px;
   background-color: #27272a;
-  flex-direction: row;
-  align-items: center;
-  justify-content: flex-start;
 }
 .l-ao-right {
   width: 192px;
-  height: 194px;
+  height: 197px;
   flex-direction: row;
   align-items: center;
   justify-content: center;
