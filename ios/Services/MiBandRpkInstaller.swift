@@ -141,6 +141,10 @@ final class MiBandRpkInstaller {
                 link.appendLog(msg)
                 continue
             }
+            link.markInstalledRpk(
+                versionName: NavilConstants.bundledRpkVersionName,
+                versionCode: NavilConstants.bundledRpkVersionCode
+            )
             let okMsg = "RPK OK (\(total) chunks) | Apps(\(link.appFingerprints.count))"
             link.rpkStatus = okMsg
             link.appendLog(okMsg)
