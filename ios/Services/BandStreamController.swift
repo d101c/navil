@@ -346,13 +346,14 @@ final class BandStreamController {
         let route = navEngine.activeRoute
         let routeId = route.map { ObjectIdentifier($0) }
         let headingDelta = CompassMath.angularDeltaDegrees(lastMapHeading, heading)
-        guard lastMapLocation == nil
+        let mustRefresh = lastMapLocation == nil
             || lastMapRouteId != routeId
             || lastMapManeuver != maneuver
-            || headingDelta >= NavilConstants.mapRefreshHeadingDegrees
+            || lastMapOrientation != orientation
+        let wantsPeriodicRefresh = headingDelta >= NavilConstants.mapRefreshHeadingDegrees
             || moved >= NavilConstants.mapRefreshMeters
             || elapsed >= NavilConstants.mapRefreshInterval
-            || lastMapOrientation != orientation else { return }
+        guard mustRefresh || (wantsPeriodicRefresh && elapsed >= NavilConstants.mapMinInterval) else { return }
 
         let currentOrientation = orientation
         let isLandscape = currentOrientation == "landscape"

@@ -24,6 +24,7 @@ enum NavilConstants {
     static let mapMaxBytes = 2_000
     static let mapRefreshHeadingDegrees = 10.0
     static let mapRefreshInterval: TimeInterval = 5.0
+    static let mapMinInterval: TimeInterval = 1.0
 
     static let streamIntervalNanoseconds: UInt64 = 800_000_000
 
