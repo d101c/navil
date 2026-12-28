@@ -74,24 +74,28 @@
         <div if="{{showProgress}}" class="l-progress-fill" style="width:{{landProgressWidth}}px;background-color:{{landProgressColor}};"></div>
       </div>
       <div class="l-bottom-card">
-        <!-- Columns ordered left-to-right so tilted 90deg CCW reads top-to-bottom: Maneuver+Distance / Speed+Clock -->
-        <div class="l-speed-clock-col">
-          <div class="l-clock-zone" onclick="toggleNorthUp">
-            <image for="{{clockSprites}}" style="width:{{$item.w}}px;height:{{$item.h}}px;" src="{{$item.src}}"></image>
+        <!-- 90deg CCW mapping: physical flex-direction:column runs L->R (Left col / Right col); physical row runs Bottom->Top -->
+        <div class="l-col-left">
+          <div class="l-dist-row">
+            <image for="{{distSprites}}" style="width:{{$item.w}}px;height:{{$item.h}}px;" src="{{$item.src}}"></image>
           </div>
-          <div class="l-col-hairline"></div>
-          <div class="l-speed-zone" onclick="toggleArrowsOnly">
-            <image for="{{speedSprites}}" style="width:{{$item.w}}px;height:{{$item.h}}px;" src="{{$item.src}}"></image>
-            <image class="spr-kmh" src="{{speedUnitSrc}}"></image>
-          </div>
-        </div>
-        <div class="l-row-hairline"></div>
-        <div class="l-turn-col">
           <stack class="land-arrow-wrap">
             <image class="land-arrow" src="{{landArrowSrc}}"></image>
             <image if="{{landExitSrc}}" class="land-exit-badge" src="{{landExitSrc}}"></image>
           </stack>
-          <image for="{{distSprites}}" style="width:{{$item.w}}px;height:{{$item.h}}px;" src="{{$item.src}}"></image>
+        </div>
+        <div class="l-col-divider"></div>
+        <div class="l-col-right">
+          <div class="l-clock-zone" onclick="toggleNorthUp">
+            <image for="{{clockSprites}}" style="width:{{$item.w}}px;height:{{$item.h}}px;" src="{{$item.src}}"></image>
+          </div>
+          <div class="l-right-hairline"></div>
+          <div class="l-speed-zone" onclick="toggleArrowsOnly">
+            <image class="spr-kmh" src="{{speedUnitSrc}}"></image>
+            <div class="l-speed-digits">
+              <image for="{{speedSprites}}" style="width:{{$item.w}}px;height:{{$item.h}}px;" src="{{$item.src}}"></image>
+            </div>
+          </div>
         </div>
       </div>
     </stack>
@@ -148,12 +152,12 @@ const LAND_ARROWS = {
   ROUNDABOUT: '/common/arrows_land/roundabout.png'
 }
 
-const D_W = 42
+const D_W = 40
 const S_W = 32
 const C_W = 22
-const D_H = { '0': 26, '1': 26, '2': 26, '3': 26, '4': 26, '5': 26, '6': 26, '7': 26, '8': 26, '9': 26, colon: 16, dash: 16, dot: 14, k: 26, m: 38, f: 20, t: 20, i: 14 }
-const S_H = { '0': 20, '1': 20, '2': 20, '3': 20, '4': 20, '5': 20, '6': 20, '7': 20, '8': 20, '9': 20, dash: 14 }
-const C_H = { '0': 16, '1': 16, '2': 16, '3': 16, '4': 16, '5': 16, '6': 16, '7': 16, '8': 16, '9': 16, colon: 10, dash: 12, dot: 10 }
+const D_H = { '0': 21, '1': 15, '2': 22, '3': 22, '4': 22, '5': 21, '6': 22, '7': 22, '8': 21, '9': 21, colon: 9, dash: 14, dot: 9, f: 16, i: 9, k: 22, m: 32, t: 15 }
+const S_H = { '0': 17, '1': 12, '2': 18, '3': 17, '4': 18, '5': 17, '6': 17, '7': 18, '8': 17, '9': 17, dash: 12 }
+const C_H = { '0': 12, '1': 9, '2': 14, '3': 13, '4': 14, '5': 12, '6': 12, '7': 13, '8': 12, '9': 12, colon: 6, dash: 10, dot: 6 }
 
 function speedUnitSprite(unit, overspeed) {
   const u = String(unit || '').toLowerCase()
@@ -1071,74 +1075,83 @@ export default {
   width: 192px;
   height: 278px;
   background-color: #09090b;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  padding-bottom: 11px;
+}
+.l-col-left {
+  width: 192px;
+  height: 158px;
   flex-direction: row;
   align-items: center;
   justify-content: center;
-  padding-left: 10px;
-  padding-right: 10px;
-  padding-top: 10px;
-  padding-bottom: 16px;
 }
-.l-speed-clock-col {
-  width: 78px;
-  height: 252px;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-}
-.l-speed-zone {
-  width: 78px;
-  height: 136px;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-}
-.l-col-hairline {
-  width: 44px;
-  height: 1px;
-  background-color: #27272a;
-  margin-top: 6px;
-  margin-bottom: 6px;
-}
-.l-clock-zone {
-  width: 78px;
-  height: 96px;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-}
-.l-row-hairline {
-  width: 1px;
-  height: 224px;
-  background-color: #27272a;
-  margin-left: 7px;
-  margin-right: 7px;
-}
-.l-turn-col {
-  width: 79px;
-  height: 252px;
+.l-dist-row {
+  width: 40px;
+  height: 150px;
   flex-direction: column;
   align-items: center;
   justify-content: center;
 }
 .land-arrow-wrap {
-  width: 52px;
-  height: 52px;
-  margin-bottom: 6px;
+  width: 56px;
+  height: 56px;
+  margin-left: 14px;
 }
 .land-arrow {
-  width: 52px;
-  height: 52px;
+  width: 56px;
+  height: 56px;
 }
 .land-exit-badge {
-  margin-left: 28px;
-  margin-top: 0px;
+  margin-left: 0px;
+  margin-top: 32px;
   width: 24px;
   height: 24px;
 }
+.l-col-divider {
+  width: 136px;
+  height: 1px;
+  background-color: #27272a;
+}
+.l-col-right {
+  width: 192px;
+  height: 108px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+.l-clock-zone {
+  width: 48px;
+  height: 84px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.l-right-hairline {
+  width: 1px;
+  height: 48px;
+  background-color: #27272a;
+  margin-left: 10px;
+  margin-right: 10px;
+}
+.l-speed-zone {
+  width: 72px;
+  height: 84px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+.l-speed-digits {
+  width: 32px;
+  height: 84px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  margin-left: 4px;
+}
 .spr-kmh {
-  width: 24px;
-  height: 52px;
-  margin-top: 6px;
+  width: 22px;
+  height: 48px;
 }
 </style>
