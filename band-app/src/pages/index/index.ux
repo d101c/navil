@@ -171,18 +171,19 @@ function resolveLandExitSprite(exitNum) {
 }
 
 const B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
-
-const B64_VALUES = {}
-for (let i = 0; i < B64_CHARS.length; i++) B64_VALUES[B64_CHARS[i]] = i
+const B64_VALUES = new Uint8Array(128)
+for (let i = 0; i < B64_CHARS.length; i++) B64_VALUES[B64_CHARS.charCodeAt(i)] = i
 
 function decodeBase64ToUint8(b64) {
-  const clean = b64.replace(/=+$/, '')
-  const out = new Uint8Array(Math.floor((clean.length * 3) / 4))
+  let end = b64.length
+  while (end > 0 && b64.charCodeAt(end - 1) === 61) end--
+  const out = new Uint8Array(Math.floor((end * 3) / 4))
   let bits = 0
   let held = 0
   let p = 0
-  for (let i = 0; i < clean.length; i++) {
-    held = ((held << 6) | B64_VALUES[clean[i]]) & 0xffffff
+  for (let i = 0; i < end; i++) {
+    const code = b64.charCodeAt(i)
+    held = ((held << 6) | (code < 128 ? B64_VALUES[code] : 0)) & 0xffffff
     bits += 6
     if (bits >= 8) {
       bits -= 8
@@ -239,7 +240,6 @@ export default {
     clock: '--:--',
     speed: '0',
     unit: 'km/h',
-    isOverspeed: false,
     speedUnitSrc: '/common/sprites/s_kmh.png',
     speedColor: '#ffffff',
     distance: '-- m',
@@ -256,14 +256,10 @@ export default {
     callApp: '',
     showActions: false,
     ttsMuted: false,
-    phoneBat: -1,
-    gpsOk: null,
     statusBadge: '',
     statusBadgeColor: '#a1a1aa',
     status: 'Standby',
-    lastNavStatus: 'Live',
     statusColor: '#5eead4',
-    offRoute: false,
     arrowsOnly: false,
     showMapImage: false,
     showProgress: false,
@@ -273,19 +269,10 @@ export default {
     landProgressColor: '#2dd4bf',
     landStatusDotColor: '',
     isSleeping: false,
-    serverSleep: false,
-    peekUntil: 0,
-    appShown: true,
     isIdle: true,
-    isPortrait: true,
-    isLandscape: false,
     showPortrait: false,
     showLandscape: false,
     mapSrc: '',
-    rxId: -1,
-    rxTotal: 0,
-    rxGot: 0,
-    rxParts: [],
     distSprites: toSprites('--m', 'd', D_W, D_H),
     speedSprites: toSprites('0', 's', S_W, S_H),
     clockSprites: toSprites('--:--', 'c', C_W, C_H)
@@ -294,6 +281,34 @@ export default {
     this.peekTimer = null
     this.callTimer = null
     this.keepOnState = null
+    // Non-reactive internal state (avoids QuickApp watcher churn on every chunk/tick)
+    this._rxId = -1
+    this._rxTotal = 0
+    this._rxGot = 0
+    this._rxParts = []
+    this._mapWriting = false
+    this._pendingMap = null
+    this._prevMapUri = ''
+    this._lastNavStatus = 'Live'
+    this._isPortrait = true
+    this._isLandscape = false
+    this._serverSleep = false
+    this._peekUntil = 0
+    this._appShown = true
+    this._phoneBat = -1
+    this._gpsOk = null
+    this._offRoute = false
+    this._isOverspeed = false
+    this._pStreet = ''
+    this._pSpeedColor = '#ffffff'
+    this._pProgressWidth = 8
+    this._pProgressColor = '#14b8a6'
+    this._pArrowSrc = ARROWS.STRAIGHT
+    this._pNextArrowSrc = ''
+    this._pNextDistance = ''
+    this._pShowNextTurn = false
+    this._pStatus = 'Standby'
+    this._pStatusColor = '#5eead4'
     this.updateClock()
     setInterval(() => this.updateClock(), 15000)
     this.purgeMapFiles()
@@ -304,7 +319,8 @@ export default {
       try {
         msg = (typeof event.data === 'string') ? JSON.parse(event.data) : event.data
       } catch (e) {
-        this.status = 'Bad JSON'
+        this._pStatus = 'Bad JSON'
+        if (!this._isLandscape && this.status !== 'Bad JSON') this.status = 'Bad JSON'
         return
       }
       if (!msg) return
@@ -315,7 +331,7 @@ export default {
           this.callCaller = (typeof msg.caller === 'string' && msg.caller.length > 0) ? msg.caller : 'Incoming Call'
           this.callApp = (typeof msg.app === 'string' && msg.app.length > 0) ? msg.app : 'Phone'
           this.showCall = true
-          if (this.appShown) this.setScreenKeepOn(true)
+          if (this._appShown) this.setScreenKeepOn(true)
           this.playVibration('double')
           this.callTimer = setTimeout(() => {
             this.dismissCall()
@@ -328,80 +344,99 @@ export default {
 
       if (msg.type === 'idle') {
         this.clearPeekTimer()
-        this.serverSleep = false
-        this.isSleeping = false
-        if (this.appShown) this.setScreenKeepOn(true)
-        this.isIdle = true
-        this.showPortrait = false
-        this.showLandscape = false
-        this.showProgress = false
-        this.showActions = false
-        this.ttsMuted = false
-        this.roundaboutExit = 0
-        this.landExitSrc = ''
-        this.showNextTurn = false
-        this.nextArrowSrc = ''
-        this.nextDistance = ''
-        if (this.offRoute) {
-          this.offRoute = false
-          this.statusColor = '#5eead4'
-          this.progressColor = '#14b8a6'
+        this._serverSleep = false
+        if (this.isSleeping) this.isSleeping = false
+        if (this._appShown) this.setScreenKeepOn(true)
+        if (!this.isIdle) this.isIdle = true
+        if (this.showPortrait) this.showPortrait = false
+        if (this.showLandscape) this.showLandscape = false
+        if (this.showProgress) this.showProgress = false
+        if (this.showActions) this.showActions = false
+        if (this.ttsMuted) this.ttsMuted = false
+        if (this.roundaboutExit !== 0) this.roundaboutExit = 0
+        if (this.landExitSrc !== '') this.landExitSrc = ''
+        this._pShowNextTurn = false
+        this._pNextArrowSrc = ''
+        this._pNextDistance = ''
+        if (this.showNextTurn) this.showNextTurn = false
+        if (this.nextArrowSrc !== '') this.nextArrowSrc = ''
+        if (this.nextDistance !== '') this.nextDistance = ''
+        if (this._offRoute) {
+          this._offRoute = false
+          this._pStatusColor = '#5eead4'
+          this._pProgressColor = '#14b8a6'
+          if (this.statusColor !== '#5eead4') this.statusColor = '#5eead4'
+          if (this.progressColor !== '#14b8a6') this.progressColor = '#14b8a6'
         }
-        this.isOverspeed = false
-        this.landProgressWidth = 8
-        this.landProgressColor = '#2dd4bf'
-        this.landStatusDotColor = ''
-        this.lastNavStatus = 'Live'
-        this.street = ''
-        this.speedColor = '#ffffff'
+        this._isOverspeed = false
+        if (this.landProgressWidth !== 8) this.landProgressWidth = 8
+        if (this.landProgressColor !== '#2dd4bf') this.landProgressColor = '#2dd4bf'
+        if (this.landStatusDotColor !== '') this.landStatusDotColor = ''
+        this._lastNavStatus = 'Live'
+        this._pStreet = ''
+        this._pSpeedColor = '#ffffff'
+        this._pStatus = 'Standby'
+        if (this.street !== '') this.street = ''
+        if (this.speedColor !== '#ffffff') this.speedColor = '#ffffff'
         this.speedUnitSrc = speedUnitSprite(this.unit, false)
         this.speedSprites = toSprites(this.speed, 's', S_W, S_H)
-        this.showMapImage = false
+        if (this.showMapImage) this.showMapImage = false
         const old = this.mapSrc
-        this.mapSrc = ''
-        this.rxId = -1
-        this.status = 'Standby'
+        const prev = this._prevMapUri
+        this._prevMapUri = ''
+        this._pendingMap = null
+        if (this.mapSrc !== '') this.mapSrc = ''
+        this._rxId = -1
+        if (this.status !== 'Standby') this.status = 'Standby'
         this.updateStatusBadge(msg)
         if (old) {
           try { file.delete({ uri: old }) } catch (e) {}
+        }
+        if (prev && prev !== old) {
+          try { file.delete({ uri: prev }) } catch (e) {}
         }
         return
       }
 
       if (msg.orientation === 'landscape' || msg.orientation === 'portrait') {
         const land = (msg.orientation === 'landscape')
-        if (this.isLandscape !== land) {
-          this.mapSrc = ''
-          this.showMapImage = false
+        if (this._isLandscape !== land) {
+          if (this.mapSrc !== '') this.mapSrc = ''
+          if (this.showMapImage) this.showMapImage = false
         }
-        this.isLandscape = land
-        this.isPortrait = !land
+        this._isLandscape = land
+        this._isPortrait = !land
         if (!this.isIdle) {
-          this.showLandscape = land
-          this.showPortrait = !land
+          if (this.showLandscape !== land) this.showLandscape = land
+          if (this.showPortrait !== !land) this.showPortrait = !land
+          if (!land) this.flushPortraitState()
         }
       }
 
       if (msg.type === 'nav' || msg.type === 'vec') {
-        this.isIdle = false
-        this.showLandscape = this.isLandscape
-        this.showPortrait = !this.isLandscape
+        if (this.isIdle) this.isIdle = false
+        if (this.showLandscape !== this._isLandscape) this.showLandscape = this._isLandscape
+        if (this.showPortrait !== !this._isLandscape) {
+          this.showPortrait = !this._isLandscape
+          if (this.showPortrait) this.flushPortraitState()
+        }
         // Sprite lists and image sources are only touched on change; each rewrite redraws them.
         const nextOverspeed = (msg.overspeed === true)
         const speedChanged = (msg.speed !== undefined && String(msg.speed) !== this.speed)
         const unitChanged = (typeof msg.unit === 'string' && msg.unit.length > 0 && msg.unit !== this.unit)
-        const overspeedChanged = (nextOverspeed !== this.isOverspeed)
+        const overspeedChanged = (nextOverspeed !== this._isOverspeed)
         if (speedChanged) this.speed = String(msg.speed)
         if (unitChanged) this.unit = msg.unit
-        if (overspeedChanged) this.isOverspeed = nextOverspeed
+        if (overspeedChanged) this._isOverspeed = nextOverspeed
         if (speedChanged || overspeedChanged) {
-          this.speedSprites = toSprites(this.speed, this.isOverspeed ? 's_red' : 's', S_W, S_H)
+          this.speedSprites = toSprites(this.speed, this._isOverspeed ? 's_red' : 's', S_W, S_H)
         }
         if (unitChanged || overspeedChanged) {
-          this.speedUnitSrc = speedUnitSprite(this.unit, this.isOverspeed)
+          this.speedUnitSrc = speedUnitSprite(this.unit, this._isOverspeed)
         }
-        const nextSpeedColor = this.isOverspeed ? '#f87171' : '#ffffff'
-        if (this.speedColor !== nextSpeedColor) {
+        const nextSpeedColor = this._isOverspeed ? '#f87171' : '#ffffff'
+        this._pSpeedColor = nextSpeedColor
+        if (this.showPortrait && this.speedColor !== nextSpeedColor) {
           this.speedColor = nextSpeedColor
         }
         if (msg.distance && msg.distance !== this.distance) {
@@ -409,45 +444,63 @@ export default {
           this.distSprites = toSprites(this.distance, 'd', D_W, D_H)
         }
         const nextStreet = (typeof msg.street === 'string' && msg.street !== 'Waiting for phone...') ? msg.street : ''
-        if (nextStreet !== this.street) {
+        this._pStreet = nextStreet
+        if (this.showPortrait && nextStreet !== this.street) {
           this.street = nextStreet
         }
         const nextArrowsOnly = (msg.arrowsOnly === true)
         if (nextArrowsOnly !== this.arrowsOnly) {
           this.arrowsOnly = nextArrowsOnly
-          this.showMapImage = !nextArrowsOnly && this.mapSrc.length > 0
+          const nextShow = !nextArrowsOnly && this.mapSrc.length > 0
+          if (this.showMapImage !== nextShow) this.showMapImage = nextShow
         }
-        if (msg.maneuver && ARROWS[msg.maneuver] && ARROWS[msg.maneuver] !== this.arrowSrc) {
-          this.arrowSrc = ARROWS[msg.maneuver]
-          this.landArrowSrc = LAND_ARROWS[msg.maneuver]
+        if (msg.maneuver && ARROWS[msg.maneuver] && ARROWS[msg.maneuver] !== this._pArrowSrc) {
+          this._pArrowSrc = ARROWS[msg.maneuver]
+          if (this.showPortrait) this.arrowSrc = this._pArrowSrc
+          if (this.landArrowSrc !== LAND_ARROWS[msg.maneuver]) this.landArrowSrc = LAND_ARROWS[msg.maneuver]
         }
         const nextExit = (typeof msg.roundaboutExit === 'number' && isFinite(msg.roundaboutExit) && msg.roundaboutExit > 0) ? Math.floor(msg.roundaboutExit) : 0
         if (this.roundaboutExit !== nextExit) {
           this.roundaboutExit = nextExit
-          this.landExitSrc = resolveLandExitSprite(nextExit)
+          const nextExitSrc = resolveLandExitSprite(nextExit)
+          if (this.landExitSrc !== nextExitSrc) this.landExitSrc = nextExitSrc
         }
         const nextArrow = (typeof msg.nextManeuver === 'string' && ARROWS[msg.nextManeuver]) ? ARROWS[msg.nextManeuver] : ''
         const nextDist = (typeof msg.nextDistance === 'string') ? msg.nextDistance : ''
         if (nextArrow) {
-          if (this.nextArrowSrc !== nextArrow) this.nextArrowSrc = nextArrow
-          if (this.nextDistance !== nextDist) this.nextDistance = nextDist
-          if (!this.showNextTurn) this.showNextTurn = true
-        } else if (this.showNextTurn) {
-          this.showNextTurn = false
-          this.nextArrowSrc = ''
-          this.nextDistance = ''
+          this._pNextArrowSrc = nextArrow
+          this._pNextDistance = nextDist
+          this._pShowNextTurn = true
+          if (this.showPortrait) {
+            if (this.nextArrowSrc !== nextArrow) this.nextArrowSrc = nextArrow
+            if (this.nextDistance !== nextDist) this.nextDistance = nextDist
+            if (!this.showNextTurn) this.showNextTurn = true
+          }
+        } else if (this._pShowNextTurn) {
+          this._pShowNextTurn = false
+          this._pNextArrowSrc = ''
+          this._pNextDistance = ''
+          if (this.showPortrait) {
+            if (this.showNextTurn) this.showNextTurn = false
+            if (this.nextArrowSrc !== '') this.nextArrowSrc = ''
+            if (this.nextDistance !== '') this.nextDistance = ''
+          }
         }
         if (typeof msg.ttsMuted === 'boolean' && this.ttsMuted !== msg.ttsMuted) {
           this.ttsMuted = msg.ttsMuted
         }
         this.updateStatusBadge(msg)
         const nextOffRoute = (msg.offRoute === true)
-        if (this.offRoute !== nextOffRoute) {
-          this.offRoute = nextOffRoute
-          this.statusColor = nextOffRoute ? '#f87171' : '#5eead4'
-          this.progressColor = nextOffRoute ? '#ef4444' : '#14b8a6'
+        if (this._offRoute !== nextOffRoute) {
+          this._offRoute = nextOffRoute
+          this._pStatusColor = nextOffRoute ? '#f87171' : '#5eead4'
+          this._pProgressColor = nextOffRoute ? '#ef4444' : '#14b8a6'
+          if (this.showPortrait) {
+            if (this.statusColor !== this._pStatusColor) this.statusColor = this._pStatusColor
+            if (this.progressColor !== this._pProgressColor) this.progressColor = this._pProgressColor
+          }
         }
-        const nextLandProgressColor = this.offRoute ? '#f59e0b' : (this.isOverspeed ? '#f87171' : '#2dd4bf')
+        const nextLandProgressColor = this._offRoute ? '#f59e0b' : (this._isOverspeed ? '#f87171' : '#2dd4bf')
         if (this.landProgressColor !== nextLandProgressColor) {
           this.landProgressColor = nextLandProgressColor
         }
@@ -456,26 +509,28 @@ export default {
           const pct = Math.min(100, Math.max(0, msg.progress))
           const nextW = Math.max(8, Math.round((152 * pct) / 100))
           const nextLandW = Math.max(8, Math.round((192 * pct) / 100))
+          this._pProgressWidth = nextW
           if (!this.showProgress) this.showProgress = true
-          if (this.progressWidth !== nextW) this.progressWidth = nextW
+          if (this.showPortrait && this.progressWidth !== nextW) this.progressWidth = nextW
           if (this.landProgressWidth !== nextLandW) this.landProgressWidth = nextLandW
         } else if (this.showProgress) {
           this.showProgress = false
         }
         const nextStatus = (typeof msg.statusText === 'string' && msg.statusText.length > 0) ? msg.statusText : 'Live'
-        this.lastNavStatus = nextStatus
-        if (this.status !== nextStatus && !this.status.startsWith('FE:') && !this.status.startsWith('CE:')) {
-          this.status = nextStatus
+        this._lastNavStatus = nextStatus
+        if (this._pStatus !== nextStatus && !this._pStatus.startsWith('FE:') && !this._pStatus.startsWith('CE:')) {
+          this._pStatus = nextStatus
+          if (this.showPortrait && this.status !== nextStatus) this.status = nextStatus
         }
         // Dropping keepScreenOn with a pure-black overlay lets Vela turn off the AMOLED backlight.
         if (msg.vibrate || msg.sleep === false) {
           this.clearPeekTimer()
-          this.serverSleep = false
+          this._serverSleep = false
           if (this.isSleeping) this.isSleeping = false
           this.setScreenKeepOn(true)
         } else if (msg.sleep === true) {
-          this.serverSleep = true
-          if (Date.now() >= this.peekUntil) {
+          this._serverSleep = true
+          if (Date.now() >= this._peekUntil) {
             if (!this.isSleeping) this.isSleeping = true
             this.setScreenKeepOn(false)
           }
@@ -484,61 +539,102 @@ export default {
           this.playVibration(msg.vibrate)
         }
       } else if (msg.type === 'jb') {
-        this.rxId = msg.id
-        this.rxTotal = msg.n || 0
-        this.rxGot = 0
-        this.rxParts = []
-      } else if (msg.type === 'jc' && msg.id === this.rxId) {
-        if (this.rxParts[msg.i] === undefined) this.rxGot++
-        this.rxParts[msg.i] = msg.d || ''
-        if (this.rxGot === this.rxTotal) this.saveMap(msg.id)
+        this._rxId = msg.id
+        this._rxTotal = msg.n || 0
+        this._rxGot = 0
+        this._rxParts = []
+      } else if (msg.type === 'jc' && msg.id === this._rxId) {
+        if (this._rxParts[msg.i] === undefined) this._rxGot++
+        this._rxParts[msg.i] = msg.d || ''
+        if (this._rxGot === this._rxTotal) {
+          const b64 = this._rxParts.join('')
+          this._rxParts = []
+          this.saveMap(msg.id, b64)
+        }
       }
     }
     conn.onopen = () => {
       if (this.isIdle) {
-        this.status = 'Connected'
+        this._pStatus = 'Connected'
+        if (this.status !== 'Connected') this.status = 'Connected'
       }
     }
     conn.onclose = () => {
       if (this.isIdle) {
-        this.status = 'Standby'
+        this._pStatus = 'Standby'
+        if (this.status !== 'Standby') this.status = 'Standby'
       }
     }
   },
+  flushPortraitState() {
+    if (this.street !== this._pStreet) this.street = this._pStreet
+    if (this.speedColor !== this._pSpeedColor) this.speedColor = this._pSpeedColor
+    if (this.progressWidth !== this._pProgressWidth) this.progressWidth = this._pProgressWidth
+    if (this.progressColor !== this._pProgressColor) this.progressColor = this._pProgressColor
+    if (this.arrowSrc !== this._pArrowSrc) this.arrowSrc = this._pArrowSrc
+    if (this.nextArrowSrc !== this._pNextArrowSrc) this.nextArrowSrc = this._pNextArrowSrc
+    if (this.nextDistance !== this._pNextDistance) this.nextDistance = this._pNextDistance
+    if (this.showNextTurn !== this._pShowNextTurn) this.showNextTurn = this._pShowNextTurn
+    if (this.status !== this._pStatus) this.status = this._pStatus
+    if (this.statusColor !== this._pStatusColor) this.statusColor = this._pStatusColor
+  },
   // One write per frame: flash writes are the slowest thing the band does here.
-  saveMap(id) {
+  saveMap(id, b64) {
+    if (this._mapWriting) {
+      this._pendingMap = { id: id, b64: b64 }
+      return
+    }
+    this._mapWriting = true
     // A unique URI per frame busts Vela's in-memory <image> cache.
     const uri = 'internal://files/m_' + (Date.now() % 1000000) + '_' + id + '.jpg'
-    const b64 = this.rxParts.join('')
-    this.rxParts = []
+    const finishWrite = () => {
+      this._mapWriting = false
+      const pending = this._pendingMap
+      this._pendingMap = null
+      if (pending && !this.isIdle && pending.id === this._rxId) {
+        this.saveMap(pending.id, pending.b64)
+      }
+    }
     try {
       file.writeArrayBuffer({
         uri: uri,
         buffer: decodeBase64ToUint8(b64),
         success: () => {
           // A newer frame or standby arrived while this one was being written.
-          if (id !== this.rxId || this.isIdle) {
+          if (id !== this._rxId || this.isIdle) {
             try { file.delete({ uri: uri }) } catch (e) {}
+            finishWrite()
             return
           }
           const prevUri = this.mapSrc
+          const oldPrev = this._prevMapUri
           this.mapSrc = uri
-          this.showMapImage = !this.arrowsOnly && uri.length > 0
-          if (this.status !== this.lastNavStatus) {
-            this.status = this.lastNavStatus
+          const nextShow = !this.arrowsOnly && uri.length > 0
+          if (this.showMapImage !== nextShow) this.showMapImage = nextShow
+          if (this._pStatus !== this._lastNavStatus) {
+            this._pStatus = this._lastNavStatus
+            if (this.showPortrait && this.status !== this._lastNavStatus) {
+              this.status = this._lastNavStatus
+            }
           }
-          if (prevUri) {
-            setTimeout(() => {
-              try { file.delete({ uri: prevUri }) } catch (e) {}
-            }, 400)
+          this._prevMapUri = prevUri
+          if (oldPrev && oldPrev !== uri && oldPrev !== prevUri) {
+            try { file.delete({ uri: oldPrev }) } catch (e) {}
           }
+          finishWrite()
         },
         fail: (data, code) => {
-          this.status = 'FE:' + code
+          const err = 'FE:' + code
+          this._pStatus = err
+          if (this.showPortrait && this.status !== err) this.status = err
+          finishWrite()
         }
       })
     } catch (e) {
-      this.status = 'CE:' + String(e && e.message ? e.message : e).slice(0, 10)
+      const err = 'CE:' + String(e && e.message ? e.message : e).slice(0, 10)
+      this._pStatus = err
+      if (this.showPortrait && this.status !== err) this.status = err
+      finishWrite()
     }
   },
   playVibration(mode) {
@@ -587,7 +683,7 @@ export default {
   dismissCall() {
     this.clearCallTimer()
     this.showCall = false
-    if (this.serverSleep && !this.isIdle && Date.now() >= this.peekUntil) {
+    if (this._serverSleep && !this.isIdle && Date.now() >= this._peekUntil) {
       this.setScreenKeepOn(false)
     }
   },
@@ -599,38 +695,38 @@ export default {
   },
   updateStatusBadge(msg) {
     if (typeof msg.phoneBat === 'number' && isFinite(msg.phoneBat)) {
-      this.phoneBat = msg.phoneBat < 0 ? -1 : Math.min(100, Math.round(msg.phoneBat))
+      this._phoneBat = msg.phoneBat < 0 ? -1 : Math.min(100, Math.round(msg.phoneBat))
     }
     if (typeof msg.gpsOk === 'boolean') {
-      this.gpsOk = msg.gpsOk
+      this._gpsOk = msg.gpsOk
     }
     const parts = []
-    if (this.phoneBat >= 0) parts.push(`${this.phoneBat}%`)
-    if (this.gpsOk === true) parts.push('GPS')
-    else if (this.gpsOk === false) parts.push('No GPS')
+    if (this._phoneBat >= 0) parts.push(`${this._phoneBat}%`)
+    if (this._gpsOk === true) parts.push('GPS')
+    else if (this._gpsOk === false) parts.push('No GPS')
     const nextBadge = parts.join(' · ')
-    const nextColor = this.gpsOk === false ? '#fbbf24' : '#a1a1aa'
+    const nextColor = this._gpsOk === false ? '#fbbf24' : '#a1a1aa'
     if (this.statusBadge !== nextBadge) this.statusBadge = nextBadge
     if (this.statusBadgeColor !== nextColor) this.statusBadgeColor = nextColor
     this.updateLandStatusDot()
   },
   updateLandStatusDot() {
     let dot = ''
-    if (this.offRoute) dot = '#f59e0b'
-    else if (this.isOverspeed) dot = '#f87171'
-    else if (this.gpsOk === false) dot = '#fbbf24'
-    else if (this.gpsOk === true) dot = '#2dd4bf'
+    if (this._offRoute) dot = '#f59e0b'
+    else if (this._isOverspeed) dot = '#f87171'
+    else if (this._gpsOk === false) dot = '#fbbf24'
+    else if (this._gpsOk === true) dot = '#2dd4bf'
     if (this.landStatusDotColor !== dot) this.landStatusDotColor = dot
   },
   wakePeek() {
     this.clearPeekTimer()
     this.isSleeping = false
-    this.peekUntil = Date.now() + 8000
+    this._peekUntil = Date.now() + 8000
     this.setScreenKeepOn(true)
     this.peekTimer = setTimeout(() => {
       this.peekTimer = null
-      this.peekUntil = 0
-      if (this.serverSleep && !this.isIdle) {
+      this._peekUntil = 0
+      if (this._serverSleep && !this.isIdle) {
         this.isSleeping = true
         this.setScreenKeepOn(false)
       }
@@ -641,14 +737,14 @@ export default {
       clearTimeout(this.peekTimer)
       this.peekTimer = null
     }
-    this.peekUntil = 0
+    this._peekUntil = 0
   },
   onShow() {
-    this.appShown = true
+    this._appShown = true
     this.setScreenKeepOn(!this.isSleeping, true)
   },
   onHide() {
-    this.appShown = false
+    this._appShown = false
     this.setScreenKeepOn(false, true)
   },
   onDestroy() {
@@ -687,8 +783,10 @@ export default {
     const d = new Date()
     const hh = String(d.getHours()).padStart(2, '0')
     const mm = String(d.getMinutes()).padStart(2, '0')
-    this.clock = `${hh}:${mm}`
-    this.clockSprites = toSprites(this.clock, 'c', C_W, C_H)
+    const nextClock = `${hh}:${mm}`
+    if (nextClock === this.clock) return
+    this.clock = nextClock
+    this.clockSprites = toSprites(nextClock, 'c', C_W, C_H)
   }
 }
 </script>
@@ -1048,8 +1146,8 @@ export default {
   height: 208px;
 }
 .l-status-dot {
-  margin-left: 164px;
-  margin-top: 14px;
+  margin-left: 144px;
+  margin-top: 44px;
   width: 14px;
   height: 14px;
   border-radius: 7px;
