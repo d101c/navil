@@ -5,9 +5,13 @@ import UniformTypeIdentifiers
 /// Hands the shared Maps link to the app through the navil:// scheme.
 final class ShareViewController: UIViewController {
     private static let logger = Logger(subsystem: "com.navil.app.share", category: "ShareExtension")
+    private static let loadTimeoutNanoseconds: UInt64 = 1_500_000_000
     private static let openTimeoutNanoseconds: UInt64 = 2_000_000_000
+    private static let foregroundGraceNanoseconds: UInt64 = 700_000_000
 
     private var didHandle = false
+    private var didComplete = false
+    private var didEnterBackground = false
     private var pendingText = ""
     private var pendingURL: URL?
 
@@ -23,6 +27,7 @@ final class ShareViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         configureUI()
+        observeHostLifecycle()
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -30,6 +35,23 @@ final class ShareViewController: UIViewController {
         guard !didHandle else { return }
         didHandle = true
         Task { await handleShare() }
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    private func observeHostLifecycle() {
+        NotificationCenter.default.addObserver(
+            forName: NSNotification.Name.NSExtensionHostDidEnterBackground,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.didEnterBackground = true
+                self?.completeOnce()
+            }
+        }
     }
 
     private func configureUI() {
@@ -49,7 +71,7 @@ final class ShareViewController: UIViewController {
         titleLabel.font = .preferredFont(forTextStyle: .headline)
         titleLabel.textColor = .label
         titleLabel.textAlignment = .center
-        titleLabel.text = "Opening Navil..."
+        titleLabel.text = "Reading Maps link..."
 
         detailLabel.translatesAutoresizingMaskIntoConstraints = false
         detailLabel.font = .preferredFont(forTextStyle: .footnote)
@@ -84,7 +106,7 @@ final class ShareViewController: UIViewController {
         doneConfig.cornerStyle = .medium
         doneButton.configuration = doneConfig
         doneButton.addAction(UIAction { [weak self] _ in
-            self?.extensionContext?.completeRequest(returningItems: nil)
+            self?.completeOnce()
         }, for: .touchUpInside)
 
         buttonStack.translatesAutoresizingMaskIntoConstraints = false
@@ -122,13 +144,17 @@ final class ShareViewController: UIViewController {
 
     @MainActor
     private func handleShare() async {
+        showLoading("Reading Maps link...")
         let text = await sharedText()
         pendingText = text
         pendingURL = Self.appURL(for: text)
 
         guard let url = pendingURL else {
             Self.logger.warning("No shareable text or URL found in extension input")
-            showFailure("No shareable link or text found.")
+            showActionCard(
+                title: "Could not open Navil",
+                detail: "No shareable link or text found."
+            )
             return
         }
         await attemptOpen(url)
@@ -136,32 +162,54 @@ final class ShareViewController: UIViewController {
 
     @MainActor
     private func attemptOpen(_ url: URL) async {
-        showLoading()
+        didEnterBackground = false
+        showLoading("Opening Navil...")
         let result = await openContainingApp(url)
+        let preview = Self.previewText(from: pendingText)
         if result.opened {
-            extensionContext?.completeRequest(returningItems: nil)
+            titleLabel.text = "Switching to Navil..."
+            try? await Task.sleep(nanoseconds: Self.foregroundGraceNanoseconds)
+            guard !didEnterBackground, !didComplete else { return }
+            let detail = preview.isEmpty
+                ? "Opened via \(result.detail)"
+                : "\(preview)\n(Opened via \(result.detail))"
+            showActionCard(
+                title: "Tap Open Navil to continue",
+                detail: detail
+            )
         } else {
             Self.logger.error("Failed to open containing app via navil:// URL: \(result.detail, privacy: .public)")
-            showFailure(result.detail)
+            let detail = preview.isEmpty ? result.detail : "\(result.detail)\n\(preview)"
+            showActionCard(
+                title: "Could not open Navil",
+                detail: detail
+            )
         }
     }
 
     @MainActor
-    private func showLoading() {
+    private func completeOnce() {
+        guard !didComplete else { return }
+        didComplete = true
+        extensionContext?.completeRequest(returningItems: nil)
+    }
+
+    @MainActor
+    private func showLoading(_ status: String) {
         spinner.isHidden = false
         spinner.startAnimating()
-        titleLabel.text = "Opening Navil..."
+        titleLabel.text = status
         detailLabel.isHidden = true
         buttonStack.isHidden = true
     }
 
     @MainActor
-    private func showFailure(_ reason: String) {
+    private func showActionCard(title: String, detail: String) {
         spinner.stopAnimating()
         spinner.isHidden = true
-        titleLabel.text = "Could not open Navil"
-        detailLabel.text = reason
-        detailLabel.isHidden = false
+        titleLabel.text = title
+        detailLabel.text = detail
+        detailLabel.isHidden = detail.isEmpty
         openButton.isHidden = (pendingURL == nil)
         copyButton.isHidden = pendingText.isEmpty
         var copyConfig = copyButton.configuration ?? UIButton.Configuration.tinted()
@@ -179,14 +227,12 @@ final class ShareViewController: UIViewController {
             }
             for provider in item.attachments ?? [] {
                 var extracted: String?
-                if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier),
-                   let raw = try? await provider.loadItem(forTypeIdentifier: UTType.url.identifier) {
-                    extracted = Self.extractString(from: raw)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
+                    extracted = await Self.loadStringWithTimeout(from: provider, typeIdentifier: UTType.url.identifier)
                 }
                 if (extracted?.isEmpty ?? true),
-                   provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier),
-                   let raw = try? await provider.loadItem(forTypeIdentifier: UTType.plainText.identifier) {
-                    extracted = Self.extractString(from: raw)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                   provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
+                    extracted = await Self.loadStringWithTimeout(from: provider, typeIdentifier: UTType.plainText.identifier)
                 }
                 if let value = extracted, !value.isEmpty {
                     parts.append(value)
@@ -196,7 +242,35 @@ final class ShareViewController: UIViewController {
         return parts.joined(separator: "\n")
     }
 
-    private static func extractString(from item: Any?) -> String? {
+    private static func loadStringWithTimeout(from provider: NSItemProvider, typeIdentifier: String) async -> String? {
+        await withCheckedContinuation { continuation in
+            var resumed = false
+            var timeoutTask: Task<Void, Never>?
+            let resumeOnce: @MainActor (String?) -> Void = { value in
+                guard !resumed else { return }
+                resumed = true
+                timeoutTask?.cancel()
+                continuation.resume(returning: value)
+            }
+            provider.loadItem(forTypeIdentifier: typeIdentifier, options: nil) { item, error in
+                if let error {
+                    Self.logger.warning("loadItem(\(typeIdentifier, privacy: .public)) failed: \(error.localizedDescription, privacy: .public)")
+                }
+                let value = Self.extractString(from: item)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                Task { @MainActor in
+                    resumeOnce(value)
+                }
+            }
+            timeoutTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: Self.loadTimeoutNanoseconds)
+                guard !Task.isCancelled else { return }
+                Self.logger.warning("loadItem(\(typeIdentifier, privacy: .public)) timed out")
+                resumeOnce(nil)
+            }
+        }
+    }
+
+    private nonisolated static func extractString(from item: Any?) -> String? {
         if let url = item as? URL {
             return url.absoluteString
         }
@@ -215,6 +289,15 @@ final class ShareViewController: UIViewController {
         return nil
     }
 
+    private static func previewText(from text: String) -> String {
+        let singleLine = text
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty } ?? ""
+        guard singleLine.count > 96 else { return singleLine }
+        return String(singleLine.prefix(93)) + "..."
+    }
+
     private static func appURL(for text: String) -> URL? {
         guard !text.isEmpty else { return nil }
         var components = URLComponents()
@@ -226,7 +309,7 @@ final class ShareViewController: UIViewController {
 
     // Extensions have no public API to open their app, and UIApplication.open is unavailable to
     // them at compile time. Try responder-chain UIApplication, then sharedApplication, then
-    // extensionContext.open(_:), awaiting completion before completeRequest() tears us down.
+    // extensionContext.open(_:), awaiting completion safely.
     @MainActor
     private func openContainingApp(_ url: URL) async -> (opened: Bool, detail: String) {
         let openSelector = NSSelectorFromString("openURL:options:completionHandler:")
@@ -271,9 +354,12 @@ final class ShareViewController: UIViewController {
     }
 
     private func findOpenResponder(for selector: Selector) -> NSObject? {
+        let appClass = NSClassFromString("UIApplication")
         var responder: UIResponder? = self
         while let current = responder {
-            if current.responds(to: selector), current.method(for: selector) != nil {
+            if let appClass, current.isKind(of: appClass),
+               current.responds(to: selector),
+               current.method(for: selector) != nil {
                 return current
             }
             responder = current.next
@@ -286,6 +372,7 @@ final class ShareViewController: UIViewController {
         guard let appClass = NSClassFromString("UIApplication") as? NSObject.Type,
               appClass.responds(to: sharedSelector),
               let app = appClass.perform(sharedSelector)?.takeUnretainedValue() as? NSObject,
+              app.isKind(of: appClass),
               app.responds(to: selector),
               app.method(for: selector) != nil
         else {
@@ -296,7 +383,8 @@ final class ShareViewController: UIViewController {
 
     @MainActor
     private func invokeOpenURL(on target: NSObject, selector: Selector, url: URL) async -> (opened: Bool, reason: String) {
-        typealias Open = @convention(c) (AnyObject, Selector, NSURL, NSDictionary, AnyObject?) -> Void
+        typealias OpenCompletion = @convention(block) (Bool) -> Void
+        typealias Open = @convention(c) (AnyObject, Selector, NSURL, NSDictionary, OpenCompletion?) -> Void
         guard let implementation = target.method(for: selector) else {
             return (false, "no IMP")
         }
@@ -310,12 +398,14 @@ final class ShareViewController: UIViewController {
                 timeoutTask?.cancel()
                 continuation.resume(returning: (success, reason))
             }
-            let completion: @convention(block) (Bool) -> Void = { success in
+            let completion: OpenCompletion = { success in
                 Task { @MainActor in
                     resumeOnce(success, success ? "ok" : "returned false")
                 }
             }
-            open(target, selector, url as NSURL, NSDictionary(), completion as AnyObject)
+            withExtendedLifetime(completion) {
+                open(target, selector, url as NSURL, NSDictionary(), completion)
+            }
             timeoutTask = Task { @MainActor in
                 try? await Task.sleep(nanoseconds: Self.openTimeoutNanoseconds)
                 guard !Task.isCancelled else { return }
