@@ -12,11 +12,21 @@ enum SharedPlaceParser {
     private static let queryKeys = ["q", "query", "destination", "daddr"]
 
     static func findLink(_ text: String) -> String? {
-        text.range(of: #"https://\S+"#, options: .regularExpression).map { String(text[$0]) }
+        guard let range = text.range(of: #"https://\S+"#, options: [.regularExpression, .caseInsensitive]) else {
+            return nil
+        }
+        var link = String(text[range])
+        while let last = link.last, ".,;:!?)]}>\"'".contains(last) {
+            link.removeLast()
+        }
+        return link.isEmpty ? nil : link
     }
 
     static func isMapsLink(_ link: String) -> Bool {
-        guard let url = URL(string: link), url.scheme == "https", let host = url.host else { return false }
+        guard let url = URL(string: link),
+              url.scheme?.lowercased() == "https",
+              let host = url.host?.lowercased()
+        else { return false }
         return host == "maps.app.goo.gl" || host == "goo.gl" ||
             host.range(of: #"^(www\.|maps\.)?google(\.com?)?\.[a-z]{2,3}$"#, options: .regularExpression) != nil
     }
@@ -79,7 +89,7 @@ struct SharedPlaceResolver {
         // Google Maps puts the place name on the line above the link.
         let title = sharedText.components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespaces) }
-            .first { !$0.isEmpty && !$0.hasPrefix("https://") }
+            .first { !$0.isEmpty && !$0.lowercased().hasPrefix("https://") }
         var link = SharedPlaceParser.findLink(sharedText)
         var place = SharedPlace()
         var hops = 0
@@ -96,7 +106,8 @@ struct SharedPlaceResolver {
 
     private static func httpRedirect(_ link: String) async -> String? {
         guard let url = URL(string: link) else { return nil }
-        let request = URLRequest(url: url, timeoutInterval: 10)
+        var request = URLRequest(url: url, timeoutInterval: 10)
+        request.setValue(NavilConstants.httpUserAgent, forHTTPHeaderField: "User-Agent")
         guard let (_, response) = try? await URLSession.shared.data(for: request, delegate: RedirectBlocker()),
               let location = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Location")
         else { return nil }

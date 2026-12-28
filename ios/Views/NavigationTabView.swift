@@ -8,6 +8,7 @@ struct NavigationTabView: View {
     @AppStorage("band_orientation") private var bandOrientation: String = "portrait"
     @AppStorage(NavilPalette.darkModeKey) private var darkMode: Bool = false
     @State private var query: String = ""
+    @State private var lastAutoSearchQuery: String = ""
     @State private var mapHeading: CLLocationDirection = 0
     @State private var cameraPosition: MapCameraPosition = .userLocation(
         followsHeading: !UserDefaults.standard.bool(forKey: "north_up_locked"),
@@ -239,23 +240,53 @@ struct NavigationTabView: View {
     private var floatingSearchCard: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .font(.subheadline)
-                    .foregroundStyle(palette.muted)
-                    .accessibilityHidden(true)
+                Button {
+                    Task { await navEngine.searchPlaces(query: query) }
+                } label: {
+                    Group {
+                        if navEngine.isSearching {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(palette.teal)
+                        } else {
+                            Image(systemName: "magnifyingglass")
+                                .font(.subheadline)
+                                .foregroundStyle(palette.muted)
+                        }
+                    }
+                    .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain)
+                .disabled(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || navEngine.isSearching)
+                .accessibilityLabel(navEngine.isSearching ? "Searching" : "Search")
 
                 TextField("Search or paste Google Maps link", text: $query)
                     .font(.subheadline)
                     .foregroundStyle(palette.ink)
-                    .textInputAutocapitalization(.words)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
                     .submitLabel(.search)
                     .onSubmit {
                         Task { await navEngine.searchPlaces(query: query) }
+                    }
+                    .onChange(of: query) { _, newValue in
+                        let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !trimmed.isEmpty else {
+                            lastAutoSearchQuery = ""
+                            return
+                        }
+                        guard trimmed != lastAutoSearchQuery else { return }
+                        let hasMapsLink = SharedPlaceParser.findLink(trimmed).map(SharedPlaceParser.isMapsLink) ?? false
+                        let hasCoord = SharedPlaceParser.coordinate(trimmed) != nil
+                        guard hasMapsLink || hasCoord else { return }
+                        lastAutoSearchQuery = trimmed
+                        Task { await navEngine.searchPlaces(query: trimmed) }
                     }
 
                 if !query.isEmpty {
                     Button {
                         query = ""
+                        lastAutoSearchQuery = ""
                         navEngine.searchResults = []
                     } label: {
                         Image(systemName: "xmark.circle.fill")

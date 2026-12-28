@@ -37,6 +37,8 @@ final class NavigationEngine: NSObject, ObservableObject {
     @Published var speedKmh: Int = 0
     @Published var headingDegrees: CLLocationDirection = 0
     @Published var searchResults: [MKMapItem] = []
+    @Published var isSearching: Bool = false
+    private var searchGeneration: Int = 0
     @Published var activeRoute: NavRoute?
     @Published var destinationName: String = ""
     @Published var currentStep: NavStepInfo?
@@ -204,38 +206,57 @@ final class NavigationEngine: NSObject, ObservableObject {
     func searchPlaces(query: String) async {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
+            searchGeneration += 1
+            isSearching = false
             searchResults = []
+            errorMessage = nil
             return
         }
 
         if SharedPlaceParser.findLink(trimmed) != nil || SharedPlaceParser.coordinate(trimmed) != nil {
             await searchSharedPlace(trimmed)
         } else {
-            await searchByName(trimmed)
+            searchGeneration += 1
+            let generation = searchGeneration
+            isSearching = true
+            errorMessage = nil
+            await searchByName(trimmed, generation: generation)
         }
     }
 
     func searchSharedPlace(_ sharedText: String) async {
+        searchGeneration += 1
+        let generation = searchGeneration
+        isSearching = true
+        errorMessage = nil
         let place = await SharedPlaceResolver().resolve(sharedText)
+        guard generation == searchGeneration else { return }
         if let coordinate = place.coordinate {
             let item = MKMapItem(placemark: MKPlacemark(coordinate: coordinate))
             item.name = place.name ?? "Shared location"
             searchResults = [item]
             errorMessage = nil
+            isSearching = false
         } else if let name = place.name {
-            await searchByName(name)
+            await searchByName(name, generation: generation)
         } else {
+            searchResults = []
             errorMessage = "Search failed: no place found in the shared text"
+            isSearching = false
         }
     }
 
-    private func searchByName(_ trimmed: String) async {
+    private func searchByName(_ trimmed: String, generation: Int) async {
         guard let found = await PhotonSearch.search(trimmed, near: userLocation?.coordinate) else {
+            guard generation == searchGeneration else { return }
+            isSearching = false
             errorMessage = "Search failed: place services unreachable"
             return
         }
+        guard generation == searchGeneration else { return }
+        isSearching = false
         searchResults = found
-        errorMessage = nil
+        errorMessage = found.isEmpty ? "No place found for \"\(trimmed)\"" : nil
     }
 
     func setTravelMode(_ mode: TravelMode) async {

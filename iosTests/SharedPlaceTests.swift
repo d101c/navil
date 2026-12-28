@@ -35,4 +35,32 @@ final class SharedPlaceTests: XCTestCase {
         XCTAssertNil(place.name)
         XCTAssertNil(place.coordinate)
     }
+
+    func testIsMapsLinkIgnoresCase() {
+        XCTAssertTrue(SharedPlaceParser.isMapsLink("HTTPS://Maps.App.Goo.GL/9kEe3Q"))
+        XCTAssertTrue(SharedPlaceParser.isMapsLink("https://WWW.Google.COM/maps/place/Monas"))
+        XCTAssertFalse(SharedPlaceParser.isMapsLink("https://Example.COM/maps"))
+    }
+
+    func testFindLinkTrimsTrailingPunctuation() {
+        XCTAssertEqual(
+            SharedPlaceParser.findLink("Check this (https://maps.app.goo.gl/abc123)."),
+            "https://maps.app.goo.gl/abc123"
+        )
+        XCTAssertEqual(
+            SharedPlaceParser.findLink("HTTPS://maps.app.goo.gl/xyz789,"),
+            "HTTPS://maps.app.goo.gl/xyz789"
+        )
+    }
+
+    func testFollowsShortLinkToPinCoordinate() async {
+        let resolver = SharedPlaceResolver { link in
+            XCTAssertEqual(link, "https://maps.app.goo.gl/9kEe3Q")
+            return "https://www.google.com/maps/place/Monumen+Nasional/@-6.2,106.9,17z/data=!3d-6.1753924!4d106.8271528"
+        }
+        let place = await resolver.resolve("https://maps.app.goo.gl/9kEe3Q")
+        XCTAssertEqual(place.name, "Monumen Nasional")
+        XCTAssertEqual(place.coordinate?.latitude, -6.1753924)
+        XCTAssertEqual(place.coordinate?.longitude, 106.8271528)
+    }
 }
