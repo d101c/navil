@@ -324,7 +324,7 @@ final class MiBandNavStreamer {
         }
 
         sendJson(["type": "jb", "id": id, "n": total])
-        try? await Task.sleep(nanoseconds: link.hasPendingWrites ? 20_000_000 : 10_000_000)
+        try? await Task.sleep(nanoseconds: link.hasPendingWrites ? 20_000_000 : 5_000_000)
 
         let chars = Array(b64)
         for i in 0..<total {
@@ -338,13 +338,13 @@ final class MiBandNavStreamer {
                     try? await Task.sleep(nanoseconds: 15_000_000)
                 }
             } else {
-                try? await Task.sleep(nanoseconds: 10_000_000)
+                try? await Task.sleep(nanoseconds: 5_000_000)
             }
         }
         guard frameGeneration == gen, !Task.isCancelled, link.isAuthenticated else { return }
         lastUploadedJpeg = jpegData
         if !link.hasPendingWrites {
-            try? await Task.sleep(nanoseconds: 20_000_000)
+            try? await Task.sleep(nanoseconds: 10_000_000)
         }
         link.appendLog("Map #\(id): \(String(format: "%.1f", Date().timeIntervalSince(started))) s, \(jpegData.count)B, \(total) chunks")
     }

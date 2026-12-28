@@ -357,6 +357,23 @@ final class BandStreamController {
         return "\(max(0, Int((feet / 10).rounded()) * 10)) ft"
     }
 
+    private static func projectForward(
+        from origin: CLLocationCoordinate2D,
+        headingDegrees: CLLocationDirection,
+        distanceMeters: Double
+    ) -> CLLocationCoordinate2D {
+        guard distanceMeters > 0 else { return origin }
+        let earthRadius = 6_371_000.0
+        let bearing = headingDegrees * .pi / 180.0
+        let dLat = (distanceMeters * cos(bearing)) / earthRadius
+        let cosLat = max(1e-6, cos(origin.latitude * .pi / 180.0))
+        let dLon = (distanceMeters * sin(bearing)) / (earthRadius * cosLat)
+        return CLLocationCoordinate2D(
+            latitude: origin.latitude + dLat * 180.0 / .pi,
+            longitude: origin.longitude + dLon * 180.0 / .pi
+        )
+    }
+
     private func sendDarkMapIfNeeded() async {
         guard let loc = navEngine.userLocation, bleManager.isAuthenticated, !bleManager.isInstallingRpk else { return }
         let moved = lastMapLocation.map { loc.distance(from: $0) } ?? 999
@@ -379,9 +396,17 @@ final class BandStreamController {
         let isLandscape = currentOrientation == "landscape"
 
         let renderStartedAt = Date()
+        let leadMeters: Double = navEngine.speedKmh >= 3
+            ? min(20.0, max(0.0, (Double(navEngine.speedKmh) / 3.6) * 0.6))
+            : 0.0
+        let center = Self.projectForward(
+            from: loc.coordinate,
+            headingDegrees: heading,
+            distanceMeters: leadMeters
+        )
         let zoom = UserDefaults.standard.object(forKey: "band_map_zoom") as? Int ?? NavilConstants.bandMapZoomDefault
         let jpeg = await MapFrameRenderer.renderDarkSegmentMap(
-            center: loc.coordinate,
+            center: center,
             headingDegrees: heading,
             route: route,
             landscape: isLandscape,

@@ -26,8 +26,10 @@ enum MapFrameRenderer {
         let options = MKMapSnapshotter.Options()
         options.size = snapshotSize
         options.scale = 1.0
-        options.mapType = .mutedStandard
-        options.showsBuildings = false
+        let config = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .muted)
+        config.pointOfInterestFilter = .excludingAll
+        config.showsTraffic = false
+        options.preferredConfiguration = config
         options.traitCollection = UITraitCollection(userInterfaceStyle: .dark)
         let cameraDistance: CLLocationDistance = switch zoom {
         case ...16: 650
