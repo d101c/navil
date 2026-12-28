@@ -41,7 +41,7 @@
             <div class="unit-gap"></div>
             <text class="unit">{{unit}}</text>
           </div>
-          <text class="p-ao-status" style="color:{{statusColor}};">{{status}}</text>
+          <text class="p-ao-status" style="color:{{statusColor}};">{{statusDisplay}}</text>
         </div>
       </div>
       <div class="p-clock-pill" onclick="toggleNorthUp">
@@ -121,7 +121,6 @@
           </div>
         </div>
       </div>
-      <div if="{{!arrowsOnly && landStatusDotColor}}" class="l-status-dot" style="background-color:{{landStatusDotColor}};"></div>
       <div if="{{arrowsOnly}}" class="l-ao-wrap">
         <div class="l-ao-left">
           <stack class="l-ao-arrow-wrap">
@@ -146,7 +145,6 @@
           </div>
         </div>
       </div>
-      <div if="{{arrowsOnly && landStatusDotColor}}" class="l-ao-status-dot" style="background-color:{{landStatusDotColor}};"></div>
       <canvas id="ringCanvas" class="l-ring-canvas"></canvas>
       <!-- Transparent tap zones sit above canvas so the ring never steals touches -->
       <div if="{{!arrowsOnly}}" class="l-tap-map" onclick="cycleZoom"></div>
@@ -388,7 +386,6 @@ export default {
     showProgress: false,
     progressWidth: 8,
     progressColor: '#14b8a6',
-    landStatusDotColor: '',
     isSleeping: false,
     isIdle: true,
     showPortrait: false,
@@ -504,7 +501,6 @@ export default {
         this._lastRingColor = ''
         this._lastRingTarget = ''
         this.clearRingTimer()
-        if (this.landStatusDotColor !== '') this.landStatusDotColor = ''
         this._lastNavStatus = 'Live'
         this._pStreet = ''
         this._pSpeedColor = '#ffffff'
@@ -657,7 +653,6 @@ export default {
           }
         }
         this._ringColor = this._offRoute ? 'offroute' : (this._isOverspeed ? 'overspeed' : 'gradient')
-        this.updateLandStatusDot()
         if (msg.progress !== undefined) {
           if (typeof msg.progress === 'number' && isFinite(msg.progress) && msg.progress >= 0) {
             const pct = Math.min(100, Math.max(0, msg.progress))
@@ -889,13 +884,16 @@ export default {
     if (this.statusBadge !== nextBadge) this.statusBadge = nextBadge
     if (this.statusBadgeColor !== nextColor) this.statusBadgeColor = nextColor
   },
-  updateLandStatusDot() {
-    let dot = ''
-    if (this._offRoute) dot = '#f59e0b'
-    else if (this._isOverspeed) dot = '#f87171'
-    else if (this._gpsOk === false) dot = '#fbbf24'
-    else if (this._gpsOk === true) dot = '#2dd4bf'
-    if (this.landStatusDotColor !== dot) this.landStatusDotColor = dot
+  computed: {
+    statusDisplay() {
+      const s = String(this.status || '')
+      if (this._offRoute && s.indexOf('\n') < 0) {
+        const idx = s.search(/\s*[—–-]\s*recalc/i)
+        if (idx > 0) return s.slice(0, idx) + '\n' + s.slice(idx).replace(/^\s*[—–-]\s*/, '')
+        return 'Off-route\nrecalculating'
+      }
+      return s
+    }
   },
   wakePeek() {
     this.clearPeekTimer()
@@ -1383,15 +1381,6 @@ export default {
   height: 1px;
   background-color: #27272a;
 }
-.l-status-dot {
-  margin-left: 144px;
-  margin-top: 44px;
-  width: 14px;
-  height: 14px;
-  border-radius: 7px;
-  border-width: 2px;
-  border-color: #09090b;
-}
 .l-ring-canvas {
   margin-left: 0px;
   margin-top: 0px;
@@ -1518,7 +1507,7 @@ export default {
   padding-left: 14px;
   padding-right: 14px;
   padding-top: 16px;
-  padding-bottom: 18px;
+  padding-bottom: 24px;
 }
 .p-ao-hero {
   width: 164px;
@@ -1603,7 +1592,9 @@ export default {
   font-size: 12px;
   text-align: center;
   margin-top: 4px;
-  lines: 1;
+  width: 108px;
+  line-height: 18px;
+  lines: 2;
   text-overflow: ellipsis;
 }
 .l-ao-wrap {
@@ -1687,15 +1678,6 @@ export default {
   align-items: center;
   justify-content: center;
   margin-left: 6px;
-}
-.l-ao-status-dot {
-  margin-left: 146px;
-  margin-top: 46px;
-  width: 10px;
-  height: 10px;
-  border-radius: 5px;
-  border-width: 1px;
-  border-color: #09090b;
 }
 .l-tap-ao-left {
   margin-left: 0px;
