@@ -46,6 +46,7 @@ targets:
         UIBackgroundModes:
           - location
           - bluetooth-central
+          - audio
         CFBundleURLTypes:
           - CFBundleURLName: com.navil.app
             CFBundleURLSchemes:
