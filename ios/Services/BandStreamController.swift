@@ -55,18 +55,26 @@ final class BandStreamController {
             let next = current >= 18 ? 16 : current + 1
             UserDefaults.standard.set(next, forKey: "band_map_zoom")
             resetMapCache()
+            signalWake()
         case "toggle_north_up":
             navEngine.setNorthUpLocked(!navEngine.northUpLocked)
             resetMapCache()
+            signalWake()
         case "toggle_arrows_only":
             let next = !UserDefaults.standard.bool(forKey: "arrows_only")
             UserDefaults.standard.set(next, forKey: "arrows_only")
+            if next {
+                mapTask?.cancel()
+                mapTask = nil
+            }
+            signalWake()
         case "stop_nav":
             navEngine.stopNavigation()
         case "toggle_tts_mute":
             let muted = !navEngine.ttsMuted
             navEngine.ttsMuted = muted
             if muted { voiceService.stop() }
+            signalWake()
         case "skip_waypoint":
             Task { await navEngine.skipNextWaypoint() }
         default:
