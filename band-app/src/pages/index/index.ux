@@ -354,8 +354,10 @@ export default {
     this._rxGot = 0
     this._rxParts = []
     this._mapWriting = false
+    this._mapWriteStartedAt = 0
+    this._mapWriteToken = 0
+    this._mapSlot = -1
     this._pendingMap = null
-    this._prevMapUri = ''
     this._lastNavStatus = 'Live'
     this._isPortrait = true
     this._isLandscape = false
@@ -456,20 +458,14 @@ export default {
         this.speedUnitSrc = speedUnitSprite(this.unit, false)
         this.speedSprites = toSprites(this.speed, 's', S_W, S_H)
         if (this.showMapImage) this.showMapImage = false
-        const old = this.mapSrc
-        const prev = this._prevMapUri
-        this._prevMapUri = ''
+        this._mapWriting = false
+        this._mapWriteStartedAt = 0
+        this._mapWriteToken++
         this._pendingMap = null
         if (this.mapSrc !== '') this.mapSrc = ''
         this._rxId = -1
         if (this.status !== 'Standby') this.status = 'Standby'
         this.updateStatusBadge(msg)
-        if (old) {
-          try { file.delete({ uri: old }) } catch (e) {}
-        }
-        if (prev && prev !== old) {
-          try { file.delete({ uri: prev }) } catch (e) {}
-        }
         return
       }
 
@@ -681,18 +677,30 @@ export default {
     if (this.status !== this._pStatus) this.status = this._pStatus
     if (this.statusColor !== this._pStatusColor) this.statusColor = this._pStatusColor
   },
-  // One write per frame: flash writes are the slowest thing the band does here.
+  // One write per frame with 3-slot rotation (m_0..m_2.jpg) and 8s stuck-write watchdog.
   saveMap(id, parts) {
+    const now = Date.now()
     if (this._mapWriting) {
-      this._pendingMap = { id: id, parts: parts }
-      return
+      if (now - this._mapWriteStartedAt > 8000) {
+        // Watchdog: release stuck flash write lock so updates cannot stall forever.
+        this._mapWriting = false
+        this._mapWriteToken++
+      } else {
+        this._pendingMap = { id: id, parts: parts }
+        return
+      }
     }
     this._mapWriting = true
+    this._mapWriteStartedAt = now
+    const token = ++this._mapWriteToken
     const b64 = parts.join('')
-    // A unique URI per frame busts Vela's in-memory <image> cache.
-    const uri = 'internal://files/m_' + (Date.now() % 1000000) + '_' + id + '.jpg'
+    // Rotating across 3 fixed slots busts Vela's URI-keyed <image> cache without create/unlink churn.
+    this._mapSlot = (this._mapSlot + 1) % 3
+    const uri = 'internal://files/m_' + this._mapSlot + '.jpg'
     const finishWrite = () => {
+      if (token !== this._mapWriteToken) return
       this._mapWriting = false
+      this._mapWriteStartedAt = 0
       const pending = this._pendingMap
       this._pendingMap = null
       if (pending && !this.isIdle && pending.id === this._rxId) {
@@ -704,14 +712,12 @@ export default {
         uri: uri,
         buffer: decodeBase64ToUint8(b64),
         success: () => {
-          // A newer frame or standby arrived while this one was being written.
+          // Ignore late callbacks from a timed-out or idle-reset write.
+          if (token !== this._mapWriteToken) return
           if (id !== this._rxId || this.isIdle) {
-            try { file.delete({ uri: uri }) } catch (e) {}
             finishWrite()
             return
           }
-          const prevUri = this.mapSrc
-          const oldPrev = this._prevMapUri
           this.mapSrc = uri
           const nextShow = !this.arrowsOnly && uri.length > 0
           if (this.showMapImage !== nextShow) this.showMapImage = nextShow
@@ -721,13 +727,10 @@ export default {
               this.status = this._lastNavStatus
             }
           }
-          this._prevMapUri = prevUri
-          if (oldPrev && oldPrev !== uri && oldPrev !== prevUri) {
-            try { file.delete({ uri: oldPrev }) } catch (e) {}
-          }
           finishWrite()
         },
         fail: (data, code) => {
+          if (token !== this._mapWriteToken) return
           const err = 'FE:' + code
           this._pStatus = err
           if (this.showPortrait && this.status !== err) this.status = err
@@ -735,6 +738,7 @@ export default {
         }
       })
     } catch (e) {
+      if (token !== this._mapWriteToken) return
       const err = 'CE:' + String(e && e.message ? e.message : e).slice(0, 10)
       this._pStatus = err
       if (this.showPortrait && this.status !== err) this.status = err
