@@ -98,7 +98,7 @@ final class NavigationEngine: NSObject, ObservableObject {
         super.init()
         locationManager.delegate = self
         locationManager.desiredAccuracy = kCLLocationAccuracyBestForNavigation
-        locationManager.distanceFilter = 3
+        locationManager.distanceFilter = 1
         locationManager.headingFilter = 4
         locationManager.pausesLocationUpdatesAutomatically = false
     }
