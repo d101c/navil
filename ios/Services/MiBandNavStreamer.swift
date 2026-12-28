@@ -7,7 +7,13 @@ final class MiBandNavStreamer {
     private var frameCounter: Int = 1
     private var lastVector = ""
     private var lastVectorDate = Date.distantPast
+    private var lastStatusDate = Date.distantPast
+    private static let statusKeepaliveInterval: TimeInterval = 20.0
     private var isSendingFrame: Bool = false
+
+    func resetStatusKeepalive() {
+        lastStatusDate = .distantPast
+    }
 
     init(link: MiBandBLEManager) {
         self.link = link
@@ -185,8 +191,12 @@ final class MiBandNavStreamer {
         lastVector = state
         lastVectorDate = Date()
 
-        let statusCmd = MiWearProtocol.buildThirdPartyAppStatus(packageName: packageName, fingerprint: fp, status: 1)
-        link.sendEncryptedCommand(statusCmd)
+        let now = Date()
+        if now.timeIntervalSince(lastStatusDate) >= Self.statusKeepaliveInterval {
+            let statusCmd = MiWearProtocol.buildThirdPartyAppStatus(packageName: packageName, fingerprint: fp, status: 1)
+            link.sendEncryptedCommand(statusCmd, highPriority: true)
+            lastStatusDate = now
+        }
 
         let obj = Self.buildVectorPayload(
             speedKmh: speedKmh,
@@ -212,7 +222,7 @@ final class MiBandNavStreamer {
         )
         guard let json = try? JSONSerialization.data(withJSONObject: obj) else { return }
         let msgCmd = MiWearProtocol.buildThirdPartyMessage(packageName: packageName, fingerprint: fp, content: json)
-        link.sendEncryptedCommand(msgCmd)
+        link.sendEncryptedCommand(msgCmd, highPriority: true)
     }
 
     func sendNavIdle(packageName: String = NavilConstants.bandPackage, phoneBat: Int = -1, gpsOk: Bool = false) {
@@ -222,7 +232,7 @@ final class MiBandNavStreamer {
         let obj = Self.buildIdlePayload(phoneBat: phoneBat, gpsOk: gpsOk)
         guard let json = try? JSONSerialization.data(withJSONObject: obj) else { return }
         let msgCmd = MiWearProtocol.buildThirdPartyMessage(packageName: packageName, fingerprint: fp, content: json)
-        link.sendEncryptedCommand(msgCmd)
+        link.sendEncryptedCommand(msgCmd, highPriority: true)
         link.appendLog("Band set to standby.")
     }
 
@@ -231,14 +241,15 @@ final class MiBandNavStreamer {
         let obj = Self.buildCallPayload(state: state, caller: caller, app: app)
         guard let json = try? JSONSerialization.data(withJSONObject: obj) else { return }
         let msgCmd = MiWearProtocol.buildThirdPartyMessage(packageName: packageName, fingerprint: fp, content: json)
-        link.sendEncryptedCommand(msgCmd)
+        link.sendEncryptedCommand(msgCmd, highPriority: true)
         link.appendLog("Call alert (\(state)): \(app) - \(caller)")
     }
 
     func launchBandApp(packageName: String = NavilConstants.bandPackage, uri: String = "/pages/index") {
         guard link.isAuthenticated, !link.isInstallingRpk, let fp = link.appFingerprints[packageName] else { return }
+        lastStatusDate = .distantPast
         let cmd = MiWearProtocol.buildThirdPartyLaunchApp(packageName: packageName, fingerprint: fp, uri: uri)
-        link.sendEncryptedCommand(cmd)
+        link.sendEncryptedCommand(cmd, highPriority: true)
         link.appendLog("Opening Navil on Mi Band 9 (\(uri))...")
     }
 
@@ -259,7 +270,7 @@ final class MiBandNavStreamer {
         }
 
         sendJson(["type": "jb", "id": id, "n": total])
-        try? await Task.sleep(nanoseconds: 40_000_000)
+        try? await Task.sleep(nanoseconds: link.hasPendingWrites ? 20_000_000 : 10_000_000)
 
         let chars = Array(b64)
         for i in 0..<total {
@@ -267,13 +278,18 @@ final class MiBandNavStreamer {
             let start = i * chunkSize
             let end = min(start + chunkSize, chars.count)
             sendJson(["type": "jc", "id": id, "i": i, "d": String(chars[start..<end])])
-            try? await Task.sleep(nanoseconds: 40_000_000)
-            // Sleeping alone lets chunks pile up on a slow link and reach the band in a burst.
-            while link.hasPendingWrites && link.isAuthenticated && !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 20_000_000)
+            if link.hasPendingWrites {
+                // Sleeping alone lets chunks pile up on a slow link and reach the band in a burst.
+                while link.hasPendingWrites && link.isAuthenticated && !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 15_000_000)
+                }
+            } else {
+                try? await Task.sleep(nanoseconds: 10_000_000)
             }
         }
-        try? await Task.sleep(nanoseconds: 60_000_000)
+        if !link.hasPendingWrites {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
         link.appendLog("Map #\(id): \(String(format: "%.1f", Date().timeIntervalSince(started))) s, \(jpegData.count)B, \(total) chunks")
     }
 }

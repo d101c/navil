@@ -31,7 +31,12 @@ final class MiBandBLEManager: NSObject, ObservableObject {
     private var charTx5F: CBCharacteristic?
 
     private var rxBuffer = Data()
-    private var writeQueue: [Data] = []
+    private struct QueuedFrame {
+        let isPriority: Bool
+        var chunks: [Data]
+        var started: Bool = false
+    }
+    private var writeQueue: [QueuedFrame] = []
     /// Band ACKs seen since the RPK installer last reset it.
     var ackCount = 0
     var hasPendingWrites: Bool { !writeQueue.isEmpty }
@@ -250,6 +255,7 @@ final class MiBandBLEManager: NSObject, ObservableObject {
         sessionKeys = nil
         rxBuffer = Data()
         writeQueue.removeAll()
+        streamer.resetStatusKeepalive()
     }
 
     /// A connected but silent band would otherwise stay in "Authenticating..." forever.
@@ -376,14 +382,22 @@ final class MiBandBLEManager: NSObject, ObservableObject {
 
     // MARK: - Transport Helpers (BLE V2 005E/005F)
 
-    private func writeRaw(_ data: Data) {
+    private func writeRaw(_ data: Data, highPriority: Bool = false) {
         guard let peripheral = activePeripheral, charTx5F != nil else { return }
         let mtu = max(20, peripheral.maximumWriteValueLength(for: .withoutResponse))
+        var chunks: [Data] = []
         var offset = 0
         while offset < data.count {
             let end = min(offset + mtu, data.count)
-            writeQueue.append(data.subdata(in: offset..<end))
+            chunks.append(data.subdata(in: offset..<end))
             offset = end
+        }
+        guard !chunks.isEmpty else { return }
+        let frame = QueuedFrame(isPriority: highPriority, chunks: chunks)
+        if highPriority, let insertIdx = writeQueue.firstIndex(where: { !$0.isPriority && !$0.started }) {
+            writeQueue.insert(frame, at: insertIdx)
+        } else {
+            writeQueue.append(frame)
         }
         flushWriteQueue()
     }
@@ -395,7 +409,12 @@ final class MiBandBLEManager: NSObject, ObservableObject {
         let writeType: CBCharacteristicWriteType = tx.properties.contains(.writeWithoutResponse) ? .withoutResponse : .withResponse
         while !writeQueue.isEmpty {
             if writeType == .withoutResponse && !peripheral.canSendWriteWithoutResponse { return }
-            peripheral.writeValue(writeQueue.removeFirst(), for: tx, type: writeType)
+            let chunk = writeQueue[0].chunks.removeFirst()
+            writeQueue[0].started = true
+            if writeQueue[0].chunks.isEmpty {
+                writeQueue.removeFirst()
+            }
+            peripheral.writeValue(chunk, for: tx, type: writeType)
         }
     }
 
@@ -415,7 +434,7 @@ final class MiBandBLEManager: NSObject, ObservableObject {
         return s
     }
 
-    func sendEncryptedCommand(_ plain: Data) {
+    func sendEncryptedCommand(_ plain: Data, highPriority: Bool = false) {
         guard let keys = sessionKeys else { return }
         let encrypted = MiWearProtocol.aes128Ctr(key: keys.encKey, data: plain)
         let frame = MiWearProtocol.encodeDataFrame(
@@ -424,7 +443,7 @@ final class MiBandBLEManager: NSObject, ObservableObject {
             opcode: MiWearProtocol.opEncrypted,
             payload: encrypted
         )
-        writeRaw(frame)
+        writeRaw(frame, highPriority: highPriority)
     }
 
     private func beginAuthHandshake() {

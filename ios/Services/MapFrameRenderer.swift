@@ -8,7 +8,7 @@ enum MapFrameRenderer {
     static let bandSize = CGSize(width: 192, height: 490)
     private static let snapshotTimeout: TimeInterval = 4
 
-    /// Renders a zoomed-in dark-mode segment map behind the large turn arrow (portrait 192x345 / landscape 192x224).
+    /// Renders a zoomed-in dark-mode segment map behind the large turn arrow (portrait 192x345 / landscape 192x208).
     static func renderDarkSegmentMap(
         center: CLLocationCoordinate2D,
         headingDegrees: CLLocationDirection,
@@ -17,7 +17,7 @@ enum MapFrameRenderer {
         jpegQuality: CGFloat = 0.36,
         zoom: Int = NavilConstants.bandMapZoomDefault
     ) async -> Data? {
-        let drawSize = landscape ? CGSize(width: 224, height: 192) : CGSize(width: 192, height: 345)
+        let drawSize = landscape ? CGSize(width: 208, height: 192) : CGSize(width: 192, height: 345)
         // The rider sits below the middle so more of the road ahead shows: render a taller
         // snapshot centred on the rider, then keep only its top `drawSize` part.
         let puck = CGPoint(x: drawSize.width / 2, y: landscape ? 132 : 236)
