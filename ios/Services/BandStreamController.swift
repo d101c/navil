@@ -11,6 +11,8 @@ final class BandStreamController {
     private var wasStreaming = false
     private var wasSleeping = false
     private var mapTask: Task<Void, Never>?
+    private var inFlightMapManeuver: String?
+    private var inFlightMapOrientation: String?
     private var sleepPolicy = BandScreenSleepPolicy()
     private var voicePolicy = VoiceGuidancePolicy()
     private var lastShortVibrateKey: String?
@@ -66,6 +68,8 @@ final class BandStreamController {
             if next {
                 mapTask?.cancel()
                 mapTask = nil
+                inFlightMapManeuver = nil
+                inFlightMapOrientation = nil
             }
             signalWake()
         case "stop_nav":
@@ -229,7 +233,7 @@ final class BandStreamController {
             imperial ? Self.formatImperialDistance($0.distanceMeters) : $0.formattedDistance
         } ?? ""
 
-        // Send HUD vector first; skip JPEG rendering and BLE chunk upload completely while sleeping, arrows-only, or buzzing long.
+        // Send HUD vector first; skip JPEG rendering and BLE chunk upload completely while sleeping or arrows-only.
         bleManager.sendNavVector(
             speedKmh: displaySpeed,
             distance: displayDistance,
@@ -252,7 +256,7 @@ final class BandStreamController {
             gpsOk: navEngine.gpsOk,
             ttsMuted: navEngine.ttsMuted
         )
-        if !arrowsOnly && !shouldSleep && mode != "long" {
+        if !arrowsOnly && !shouldSleep {
             startMapUpdate()
         }
     }
@@ -260,15 +264,20 @@ final class BandStreamController {
     /// Runs beside the HUD loop so a slow snapshot or upload never holds back arrows and distance.
     private func startMapUpdate() {
         let maneuver = navEngine.currentStep?.maneuver.velaKey ?? ""
+        let currentOrientation = orientation
         if mapTask != nil {
-            guard lastMapManeuver != maneuver || lastMapOrientation != orientation else { return }
+            guard inFlightMapManeuver != maneuver || inFlightMapOrientation != currentOrientation else { return }
             mapTask?.cancel()
             mapTask = nil
         }
+        inFlightMapManeuver = maneuver
+        inFlightMapOrientation = currentOrientation
         mapTask = Task {
             await sendDarkMapIfNeeded()
             if !Task.isCancelled {
                 mapTask = nil
+                inFlightMapManeuver = nil
+                inFlightMapOrientation = nil
             }
         }
     }
@@ -291,6 +300,9 @@ final class BandStreamController {
 
     private func enterStandby() {
         mapTask?.cancel()
+        mapTask = nil
+        inFlightMapManeuver = nil
+        inFlightMapOrientation = nil
         if wasStreaming {
             bleManager.sendNavIdle(phoneBat: phoneBatteryPercent, gpsOk: navEngine.gpsOk)
         }
