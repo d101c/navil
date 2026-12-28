@@ -18,7 +18,6 @@
       <div if="{{!arrowsOnly}}" class="p-bg-wrap" onclick="cycleZoom">
         <image if="{{showMapImage}}" class="top-map-portrait" src="{{mapSrc}}"></image>
       </div>
-      <canvas if="{{arrowsOnly}}" id="portRingCanvas" class="p-ring-canvas"></canvas>
       <div if="{{arrowsOnly}}" class="p-ao-wrap">
         <div class="p-ao-hero">
           <stack class="p-ao-arrow-wrap">
@@ -34,7 +33,10 @@
             <text if="{{nextDistance}}" class="next-dist">{{nextDistance}}</text>
           </div>
         </div>
-        <div class="p-ao-divider"></div>
+        <div if="{{showProgress}}" class="p-ao-progress-track">
+          <div for="{{portProgSegs}}" style="width:{{$item.w}}px;height:4px;background-color:{{$item.color}};"></div>
+        </div>
+        <div if="{{!showProgress}}" class="p-ao-divider"></div>
         <div class="p-ao-telemetry">
           <div class="p-ao-speed" onclick="toggleArrowsOnly">
             <text class="p-ao-speed-txt" style="color:{{speedColor}};">{{speed}}</text>
@@ -70,7 +72,7 @@
       </div>
       <div if="{{!arrowsOnly}}" class="p-bottom-card">
         <div if="{{showProgress}}" class="progress-track">
-          <div class="progress-fill" style="width:{{progressWidth}}px;background-color:{{progressColor}};"></div>
+          <div for="{{portProgSegs}}" style="width:{{$item.w}}px;height:4px;background-color:{{$item.color}};"></div>
         </div>
         <div class="turn-row">
           <stack class="arrow-wrap">
@@ -92,10 +94,12 @@
     </stack>
 
     <stack if="{{showLandscape}}" class="landscape-wrap">
-      <div if="{{!arrowsOnly}}" class="l-bg-wrap">
+      <div if="{{!arrowsOnly}}" class="l-bg-wrap" onclick="cycleZoom">
         <image if="{{showMapImage}}" class="top-map-landscape" src="{{mapSrc}}"></image>
       </div>
-      <div if="{{!arrowsOnly}}" class="l-seam"></div>
+      <div if="{{!arrowsOnly}}" class="l-progress-rail">
+        <div for="{{landProgSegs}}" style="width:{{$item.w}}px;height:4px;background-color:{{$item.color}};"></div>
+      </div>
       <div if="{{!arrowsOnly}}" class="l-bottom-card">
         <!-- 90deg CCW mapping: physical flex-direction:column runs L->R (Left col / Right col); physical row runs Bottom->Top -->
         <div class="l-col-left">
@@ -109,11 +113,11 @@
         </div>
         <div class="l-col-divider"></div>
         <div class="l-col-right">
-          <div class="l-clock-zone">
+          <div class="l-clock-zone" onclick="toggleNorthUp">
             <image for="{{clockSprites}}" style="width:{{$item.w}}px;height:{{$item.h}}px;" src="{{$item.src}}"></image>
           </div>
           <div class="l-right-hairline"></div>
-          <div class="l-speed-zone">
+          <div class="l-speed-zone" onclick="toggleArrowsOnly">
             <image class="spr-kmh" src="{{speedUnitSrc}}"></image>
             <div class="l-speed-digits">
               <image for="{{speedSprites}}" style="width:{{$item.w}}px;height:{{$item.h}}px;" src="{{$item.src}}"></image>
@@ -122,7 +126,7 @@
         </div>
       </div>
       <div if="{{arrowsOnly}}" class="l-ao-wrap">
-        <div class="l-ao-left">
+        <div class="l-ao-left" onclick="cycleZoom">
           <stack class="l-ao-arrow-wrap">
             <image class="l-ao-arrow" src="{{landArrowSrc}}"></image>
             <image if="{{landExitSrc}}" class="l-ao-exit-badge" src="{{landExitSrc}}"></image>
@@ -131,13 +135,15 @@
             <image for="{{distSprites}}" style="width:{{$item.w}}px;height:{{$item.h}}px;" src="{{$item.src}}"></image>
           </div>
         </div>
-        <div class="l-ao-divider"></div>
+        <div class="l-ao-progress-rail">
+          <div for="{{landAoProgSegs}}" style="width:{{$item.w}}px;height:4px;background-color:{{$item.color}};"></div>
+        </div>
         <div class="l-ao-right">
-          <div class="l-ao-clock-zone">
+          <div class="l-ao-clock-zone" onclick="toggleNorthUp">
             <image for="{{clockSprites}}" style="width:{{$item.w}}px;height:{{$item.h}}px;" src="{{$item.src}}"></image>
           </div>
           <div class="l-ao-right-hairline"></div>
-          <div class="l-ao-speed-zone">
+          <div class="l-ao-speed-zone" onclick="toggleArrowsOnly">
             <image class="spr-kmh" src="{{speedUnitSrc}}"></image>
             <div class="l-ao-speed-digits">
               <image for="{{speedSprites}}" style="width:{{$item.w}}px;height:{{$item.h}}px;" src="{{$item.src}}"></image>
@@ -145,14 +151,6 @@
           </div>
         </div>
       </div>
-      <canvas id="ringCanvas" class="l-ring-canvas"></canvas>
-      <!-- Transparent tap zones sit above canvas so the ring never steals touches -->
-      <div if="{{!arrowsOnly}}" class="l-tap-map" onclick="cycleZoom"></div>
-      <div if="{{!arrowsOnly}}" class="l-tap-clock" onclick="toggleNorthUp"></div>
-      <div if="{{!arrowsOnly}}" class="l-tap-speed" onclick="toggleArrowsOnly"></div>
-      <div if="{{arrowsOnly}}" class="l-tap-ao-left" onclick="cycleZoom"></div>
-      <div if="{{arrowsOnly}}" class="l-tap-ao-clock" onclick="toggleNorthUp"></div>
-      <div if="{{arrowsOnly}}" class="l-tap-ao-speed" onclick="toggleArrowsOnly"></div>
     </stack>
 
     <div if="{{isSleeping}}" class="sleep-curtain" onclick="wakePeek">
@@ -220,70 +218,34 @@ function speedUnitSprite(unit, overspeed) {
   return u.indexOf('mph') >= 0 ? `/common/sprites/${prefix}_mph.png` : `/common/sprites/${prefix}_kmh.png`
 }
 
-const RING_CX = 96
-const RING_R = 93
-const RING_Y_TOP = 96
-const RING_Y_BOT = 394
-const RING_X_LEFT = 3
-const RING_X_RIGHT = 189
-const RING_STRAIGHT = RING_Y_BOT - RING_Y_TOP
-const RING_HALF_STRAIGHT = RING_STRAIGHT / 2
-const RING_ARC = Math.PI * RING_R
-const RING_PERIMETER = 2 * RING_STRAIGHT + 2 * RING_ARC
-
-const RING_MILESTONES = [
+const PROG_STEPS = [
   { start: 0.0, end: 0.25, color: '#2dd4bf' },
   { start: 0.25, end: 0.5, color: '#38bdf8' },
   { start: 0.5, end: 0.75, color: '#fbbf24' },
   { start: 0.75, end: 1.0, color: '#34d399' }
 ]
-const RING_S1 = RING_HALF_STRAIGHT
-const RING_S2 = RING_S1 + RING_ARC
-const RING_S3 = RING_S2 + RING_STRAIGHT
-const RING_S4 = RING_S3 + RING_ARC
 
-// Trace stadium perimeter starting at landscape top-center (189, 245) clockwise for fraction [p0, p1] in [0, 1].
-function traceRingArc(ctx, p0, p1) {
-  const d0 = Math.min(1, Math.max(0, p0)) * RING_PERIMETER
-  const d1 = Math.min(1, Math.max(0, p1)) * RING_PERIMETER
-  if (d1 <= d0) return
-  let started = false
-  ctx.beginPath()
-  // 1. Top-right straight: [0, RING_S1]
-  if (d1 > 0 && d0 < RING_S1) {
-    const a = Math.max(d0, 0)
-    const b = Math.min(d1, RING_S1)
-    if (!started) { ctx.moveTo(RING_X_RIGHT, RING_Y_TOP + RING_HALF_STRAIGHT + a); started = true }
-    ctx.lineTo(RING_X_RIGHT, RING_Y_TOP + RING_HALF_STRAIGHT + b)
+function buildProgressSegments(pct, totalWidth, mode) {
+  const clamped = Math.min(100, Math.max(0, pct))
+  if (clamped <= 0) return []
+  const filled = Math.max(6, Math.round((totalWidth * clamped) / 100))
+  if (mode === 'offroute' || mode === 'overspeed') {
+    return [{ w: filled, color: mode === 'offroute' ? '#f59e0b' : '#f87171' }]
   }
-  // 2. Right semicircle: [RING_S1, RING_S2]
-  if (d1 > RING_S1 && d0 < RING_S2) {
-    const a0 = (Math.max(d0, RING_S1) - RING_S1) / RING_R
-    const a1 = (Math.min(d1, RING_S2) - RING_S1) / RING_R
-    if (!started) { ctx.moveTo(RING_CX + RING_R * Math.cos(a0), RING_Y_BOT + RING_R * Math.sin(a0)); started = true }
-    ctx.arc(RING_CX, RING_Y_BOT, RING_R, a0, a1, false)
+  const segs = []
+  let used = 0
+  for (let i = 0; i < PROG_STEPS.length; i++) {
+    const s = PROG_STEPS[i]
+    const segEndPx = (i === PROG_STEPS.length - 1) ? totalWidth : Math.round(totalWidth * s.end)
+    if (filled <= used) break
+    const target = Math.min(filled, segEndPx)
+    const w = target - used
+    if (w > 0) {
+      segs.push({ w: w, color: s.color })
+      used += w
+    }
   }
-  // 3. Bottom straight: [RING_S2, RING_S3]
-  if (d1 > RING_S2 && d0 < RING_S3) {
-    const a = Math.max(d0, RING_S2) - RING_S2
-    const b = Math.min(d1, RING_S3) - RING_S2
-    if (!started) { ctx.moveTo(RING_X_LEFT, RING_Y_BOT - a); started = true }
-    ctx.lineTo(RING_X_LEFT, RING_Y_BOT - b)
-  }
-  // 4. Left semicircle: [RING_S3, RING_S4]
-  if (d1 > RING_S3 && d0 < RING_S4) {
-    const a0 = Math.PI + (Math.max(d0, RING_S3) - RING_S3) / RING_R
-    const a1 = Math.PI + (Math.min(d1, RING_S4) - RING_S3) / RING_R
-    if (!started) { ctx.moveTo(RING_CX + RING_R * Math.cos(a0), RING_Y_TOP + RING_R * Math.sin(a0)); started = true }
-    ctx.arc(RING_CX, RING_Y_TOP, RING_R, a0, a1, false)
-  }
-  // 5. Top-left straight: [RING_S4, RING_PERIMETER]
-  if (d1 > RING_S4 && d0 < RING_PERIMETER) {
-    const a = Math.max(d0, RING_S4) - RING_S4
-    const b = Math.min(d1, RING_PERIMETER) - RING_S4
-    if (!started) { ctx.moveTo(RING_X_RIGHT, RING_Y_TOP + a); started = true }
-    ctx.lineTo(RING_X_RIGHT, RING_Y_TOP + b)
-  }
+  return segs
 }
 
 function resolveLandExitSprite(exitNum) {
@@ -384,8 +346,9 @@ export default {
     arrowsOnly: false,
     showMapImage: false,
     showProgress: false,
-    progressWidth: 8,
-    progressColor: '#14b8a6',
+    landProgSegs: [],
+    landAoProgSegs: [],
+    portProgSegs: [],
     isSleeping: false,
     isIdle: true,
     showPortrait: false,
@@ -407,7 +370,7 @@ export default {
     this._mapWriting = false
     this._mapWriteStartedAt = 0
     this._mapWriteToken = 0
-    this._mapSlot = -1
+    this._prevMapUri = ''
     this._pendingMap = null
     this._lastNavStatus = 'Live'
     this._isPortrait = true
@@ -419,12 +382,9 @@ export default {
     this._gpsOk = null
     this._offRoute = false
     this._isOverspeed = false
-    this._ringPct = 0
-    this._ringColor = 'gradient'
-    this._lastRingPct = -1
-    this._lastRingColor = ''
-    this._lastRingTarget = ''
-    this._ringTimer = null
+    this._progPct = 0
+    this._progMode = 'gradient'
+    this._lastProgKey = ''
     this._pStreet = ''
     this._pSpeedColor = '#ffffff'
     this._pProgressWidth = 8
@@ -495,12 +455,12 @@ export default {
           if (this.progressColor !== '#14b8a6') this.progressColor = '#14b8a6'
         }
         this._isOverspeed = false
-        this._ringPct = 0
-        this._ringColor = 'gradient'
-        this._lastRingPct = -1
-        this._lastRingColor = ''
-        this._lastRingTarget = ''
-        this.clearRingTimer()
+        this._progPct = 0
+        this._progMode = 'gradient'
+        this._lastProgKey = ''
+        this.landProgSegs = []
+        this.landAoProgSegs = []
+        this.portProgSegs = []
         this._lastNavStatus = 'Live'
         this._pStreet = ''
         this._pSpeedColor = '#ffffff'
@@ -510,6 +470,9 @@ export default {
         this.speedUnitSrc = speedUnitSprite(this.unit, false)
         this.speedSprites = toSprites(this.speed, 's', S_W, S_H)
         if (this.showMapImage) this.showMapImage = false
+        const old = this.mapSrc
+        const prev = this._prevMapUri
+        this._prevMapUri = ''
         this._mapWriting = false
         this._mapWriteStartedAt = 0
         this._mapWriteToken++
@@ -518,6 +481,12 @@ export default {
         this._rxId = -1
         if (this.status !== 'Standby') this.status = 'Standby'
         this.updateStatusBadge(msg)
+        if (old) {
+          try { file.delete({ uri: old }) } catch (e) {}
+        }
+        if (prev && prev !== old) {
+          try { file.delete({ uri: prev }) } catch (e) {}
+        }
         return
       }
 
@@ -530,27 +499,15 @@ export default {
         this._isLandscape = land
         this._isPortrait = !land
         if (!this.isIdle) {
-          const enteredLand = land && !this.showLandscape
-          const enteredPortAo = !land && !this.showPortrait && this.arrowsOnly
           if (this.showLandscape !== land) this.showLandscape = land
           if (this.showPortrait !== !land) this.showPortrait = !land
-          if (!land) {
-            this._lastRingPct = -1
-            this._lastRingColor = ''
-            this._lastRingTarget = ''
-            this.clearRingTimer()
-            this.flushPortraitState()
-            if (enteredPortAo) this.scheduleRingDraw(true)
-          } else if (enteredLand) {
-            this.scheduleRingDraw(true)
-          }
+          if (!land) this.flushPortraitState()
+          this.syncProgressBars(true)
         }
       }
 
       if (msg.type === 'nav' || msg.type === 'vec') {
         if (this.isIdle) this.isIdle = false
-        const enteredLand = this._isLandscape && !this.showLandscape
-        const enteredPort = !this._isLandscape && !this.showPortrait
         if (this.showLandscape !== this._isLandscape) this.showLandscape = this._isLandscape
         if (this.showPortrait !== !this._isLandscape) {
           this.showPortrait = !this._isLandscape
@@ -652,27 +609,18 @@ export default {
             }
           }
         }
-        this._ringColor = this._offRoute ? 'offroute' : (this._isOverspeed ? 'overspeed' : 'gradient')
+        this._progMode = this._offRoute ? 'offroute' : (this._isOverspeed ? 'overspeed' : 'gradient')
         if (msg.progress !== undefined) {
           if (typeof msg.progress === 'number' && isFinite(msg.progress) && msg.progress >= 0) {
             const pct = Math.min(100, Math.max(0, msg.progress))
-            const nextW = Math.max(8, Math.round((152 * pct) / 100))
-            this._pProgressWidth = nextW
-            this._ringPct = Math.round(pct)
+            this._progPct = Math.round(pct)
             if (!this.showProgress) this.showProgress = true
-            if (this.showPortrait && this.progressWidth !== nextW) this.progressWidth = nextW
           } else {
-            this._ringPct = 0
+            this._progPct = 0
             if (this.showProgress) this.showProgress = false
           }
         }
-        if (this.showLandscape) {
-          if (enteredLand || arrowsOnlyChanged) this.scheduleRingDraw(true)
-          else this.drawRing(false)
-        } else if (this.showPortrait && this.arrowsOnly) {
-          if (enteredPort || arrowsOnlyChanged) this.scheduleRingDraw(true)
-          else this.drawRing(false)
-        }
+        this.syncProgressBars(arrowsOnlyChanged)
         if (msg.statusText !== undefined) {
           const nextStatus = (typeof msg.statusText === 'string' && msg.statusText.length > 0) ? msg.statusText : 'Live'
           this._lastNavStatus = nextStatus
@@ -737,7 +685,7 @@ export default {
     if (this.status !== this._pStatus) this.status = this._pStatus
     if (this.statusColor !== this._pStatusColor) this.statusColor = this._pStatusColor
   },
-  // One write per frame with 3-slot rotation (m_0..m_2.jpg) and 8s stuck-write watchdog.
+  // One write per frame: unique URI per frame busts Vela FW 2.3.98's URI-keyed <image> cache.
   saveMap(id, parts) {
     const now = Date.now()
     if (this._mapWriting) {
@@ -754,9 +702,7 @@ export default {
     this._mapWriteStartedAt = now
     const token = ++this._mapWriteToken
     const b64 = parts.join('')
-    // Rotating across 3 fixed slots busts Vela's URI-keyed <image> cache without create/unlink churn.
-    this._mapSlot = (this._mapSlot + 1) % 3
-    const uri = 'internal://files/m_' + this._mapSlot + '.jpg'
+    const uri = 'internal://files/m_' + (now % 1000000) + '_' + id + '.jpg'
     const finishWrite = () => {
       if (token !== this._mapWriteToken) return
       this._mapWriting = false
@@ -775,9 +721,12 @@ export default {
           // Ignore late callbacks from a timed-out or idle-reset write.
           if (token !== this._mapWriteToken) return
           if (id !== this._rxId || this.isIdle) {
+            try { file.delete({ uri: uri }) } catch (e) {}
             finishWrite()
             return
           }
+          const prevUri = this.mapSrc
+          const oldPrev = this._prevMapUri
           this.mapSrc = uri
           const nextShow = !this.arrowsOnly && uri.length > 0
           if (this.showMapImage !== nextShow) this.showMapImage = nextShow
@@ -786,6 +735,10 @@ export default {
             if (this.showPortrait && this.status !== this._lastNavStatus) {
               this.status = this._lastNavStatus
             }
+          }
+          this._prevMapUri = prevUri
+          if (oldPrev && oldPrev !== uri && oldPrev !== prevUri) {
+            try { file.delete({ uri: oldPrev }) } catch (e) {}
           }
           finishWrite()
         },
@@ -924,61 +877,23 @@ export default {
     this._appShown = false
     this.setScreenKeepOn(false, true)
   },
-  clearRingTimer() {
-    if (this._ringTimer) {
-      clearTimeout(this._ringTimer)
-      this._ringTimer = null
-    }
-  },
-  scheduleRingDraw(force) {
-    this.clearRingTimer()
-    this._ringTimer = setTimeout(() => {
-      this._ringTimer = null
-      this.drawRing(force)
-    }, 0)
-  },
-  drawRing(force) {
-    const targetId = this.showLandscape ? 'ringCanvas' : ((this.showPortrait && this.arrowsOnly) ? 'portRingCanvas' : '')
-    if (!targetId) return
-    const pct = this._ringPct
-    const color = this._ringColor
-    if (!force && targetId === this._lastRingTarget && pct === this._lastRingPct && color === this._lastRingColor) return
-    try {
-      const canvas = this.$element(targetId)
-      if (!canvas) return
-      const ctx = canvas.getContext('2d')
-      if (!ctx) return
-      ctx.clearRect(0, 0, 192, 490)
-      ctx.lineWidth = 5
-      ctx.lineCap = 'round'
-      ctx.strokeStyle = '#27272a'
-      traceRingArc(ctx, 0, 1)
-      ctx.stroke()
-      if (pct > 0) {
-        const p = pct / 100
-        if (color === 'offroute' || color === 'overspeed') {
-          ctx.strokeStyle = (color === 'offroute') ? '#f59e0b' : '#f87171'
-          traceRingArc(ctx, 0, p)
-          ctx.stroke()
-        } else {
-          for (let i = 0; i < RING_MILESTONES.length; i++) {
-            const seg = RING_MILESTONES[i]
-            if (p <= seg.start) break
-            ctx.strokeStyle = seg.color
-            traceRingArc(ctx, seg.start, Math.min(p, seg.end))
-            ctx.stroke()
-          }
-        }
+  syncProgressBars(force) {
+    const key = `${this.showLandscape ? 'L' : 'P'}_${this.arrowsOnly ? 'A' : 'M'}_${this._progPct}_${this._progMode}`
+    if (!force && key === this._lastProgKey) return
+    this._lastProgKey = key
+    if (this.showLandscape) {
+      if (this.arrowsOnly) {
+        this.landAoProgSegs = buildProgressSegments(this._progPct, 136, this._progMode)
+      } else {
+        this.landProgSegs = buildProgressSegments(this._progPct, 192, this._progMode)
       }
-      this._lastRingTarget = targetId
-      this._lastRingPct = pct
-      this._lastRingColor = color
-    } catch (e) {}
+    } else if (this.showPortrait) {
+      this.portProgSegs = buildProgressSegments(this._progPct, 140, this._progMode)
+    }
   },
   onDestroy() {
     this.clearPeekTimer()
     this.clearCallTimer()
-    this.clearRingTimer()
     this.setScreenKeepOn(false, true)
     this.purgeMapFiles()
   },
@@ -1230,17 +1145,13 @@ export default {
   text-overflow: ellipsis;
 }
 .progress-track {
-  width: 152px;
+  width: 140px;
   height: 4px;
   border-radius: 2px;
   background-color: #27272a;
   flex-direction: row;
   align-items: center;
   justify-content: flex-start;
-}
-.progress-fill {
-  height: 4px;
-  border-radius: 2px;
 }
 .turn-row {
   flex-direction: row;
@@ -1367,49 +1278,28 @@ export default {
   margin-left: 0px;
   margin-top: 0px;
   width: 192px;
-  height: 210px;
+  height: 208px;
   background-color: #09090b;
 }
 .top-map-landscape {
   width: 192px;
-  height: 210px;
+  height: 208px;
 }
-.l-seam {
+.l-progress-rail {
   margin-left: 0px;
-  margin-top: 210px;
+  margin-top: 208px;
   width: 192px;
-  height: 1px;
+  height: 4px;
   background-color: #27272a;
-}
-.l-ring-canvas {
-  margin-left: 0px;
-  margin-top: 0px;
-  width: 192px;
-  height: 490px;
-}
-.l-tap-map {
-  margin-left: 0px;
-  margin-top: 0px;
-  width: 192px;
-  height: 210px;
-}
-.l-tap-clock {
-  margin-left: 0px;
-  margin-top: 370px;
-  width: 96px;
-  height: 120px;
-}
-.l-tap-speed {
-  margin-left: 96px;
-  margin-top: 370px;
-  width: 96px;
-  height: 120px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
 }
 .l-bottom-card {
   margin-left: 0px;
-  margin-top: 211px;
+  margin-top: 212px;
   width: 192px;
-  height: 279px;
+  height: 278px;
   background-color: #09090b;
   flex-direction: column;
   align-items: center;
@@ -1452,7 +1342,7 @@ export default {
 }
 .l-col-right {
   width: 192px;
-  height: 109px;
+  height: 108px;
   flex-direction: row;
   align-items: center;
   justify-content: center;
@@ -1489,12 +1379,6 @@ export default {
 .spr-kmh {
   width: 22px;
   height: 48px;
-}
-.p-ring-canvas {
-  margin-left: 0px;
-  margin-top: 0px;
-  width: 192px;
-  height: 490px;
 }
 .p-ao-wrap {
   margin-left: 0px;
@@ -1565,6 +1449,15 @@ export default {
   align-items: center;
   justify-content: center;
   margin-top: 10px;
+}
+.p-ao-progress-track {
+  width: 140px;
+  height: 4px;
+  border-radius: 2px;
+  background-color: #27272a;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
 }
 .p-ao-divider {
   width: 80px;
@@ -1637,14 +1530,18 @@ export default {
   align-items: center;
   justify-content: center;
 }
-.l-ao-divider {
-  width: 126px;
-  height: 1px;
+.l-ao-progress-rail {
+  width: 136px;
+  height: 4px;
+  border-radius: 2px;
   background-color: #27272a;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
 }
 .l-ao-right {
   width: 192px;
-  height: 197px;
+  height: 194px;
   flex-direction: row;
   align-items: center;
   justify-content: center;
@@ -1678,23 +1575,5 @@ export default {
   align-items: center;
   justify-content: center;
   margin-left: 6px;
-}
-.l-tap-ao-left {
-  margin-left: 0px;
-  margin-top: 0px;
-  width: 192px;
-  height: 292px;
-}
-.l-tap-ao-clock {
-  margin-left: 0px;
-  margin-top: 293px;
-  width: 96px;
-  height: 197px;
-}
-.l-tap-ao-speed {
-  margin-left: 96px;
-  margin-top: 293px;
-  width: 96px;
-  height: 197px;
 }
 </style>
