@@ -99,7 +99,7 @@ object TouringServicesManager {
         return emptyList()
     }
 
-    fun parseOpenMeteoWeatherJson(json: String): WeatherSummary? {
+    fun parseOpenMeteoWeatherJson(json: String): WeatherSummary? = runCatching {
         val root = JSONObject(json)
         val current = root.optJSONObject("current") ?: return null
         val temp = current.optDouble("temperature_2m", Double.NaN)
@@ -118,14 +118,14 @@ object TouringServicesManager {
             }
         }
 
-        return WeatherSummary(
+        WeatherSummary(
             temperatureC = temp,
             weatherCode = code,
             description = weatherCodeDescription(code),
             rainProbabilityPct = rainPct.coerceIn(0, 100),
             windSpeedKmh = wind.coerceAtLeast(0)
         )
-    }
+    }.getOrNull()
 
     fun parseOverpassPoisJson(
         json: String,
@@ -133,7 +133,7 @@ object TouringServicesManager {
         originLon: Double,
         category: PoiCategory,
         maxResults: Int = 12
-    ): List<NearbyPoi> {
+    ): List<NearbyPoi> = runCatching {
         val elements = JSONObject(json).optJSONArray("elements") ?: return emptyList()
         val seen = HashSet<String>()
         val results = mutableListOf<NearbyPoi>()
@@ -146,8 +146,8 @@ object TouringServicesManager {
             if (lat.isNaN() || lon.isNaN()) continue
 
             val tags = el.optJSONObject("tags")
-            val name = tags?.optString("name")?.trim()?.ifBlank { null }
-                ?: tags?.optString("brand")?.trim()?.ifBlank { null }
+            val name = tags.optNonBlankString("name")
+                ?: tags.optNonBlankString("brand")
                 ?: category.label
 
             val dedupKey = String.format(
@@ -169,7 +169,12 @@ object TouringServicesManager {
             )
         }
 
-        return results.sortedBy { it.distanceMeters }.take(maxResults)
+        results.sortedBy { it.distanceMeters }.take(maxResults)
+    }.getOrDefault(emptyList())
+
+    private fun JSONObject?.optNonBlankString(key: String): String? {
+        if (this == null || isNull(key)) return null
+        return optString(key).trim().ifBlank { null }
     }
 
     internal fun weatherCodeDescription(code: Int): String = when (code) {

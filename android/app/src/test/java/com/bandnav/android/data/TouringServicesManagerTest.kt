@@ -90,5 +90,24 @@ class TouringServicesManagerTest {
     fun parseOpenMeteoWeatherReturnsNullWhenCurrentMissingOrTempNan() {
         assertNull(TouringServicesManager.parseOpenMeteoWeatherJson("""{"hourly":{}}"""))
         assertNull(TouringServicesManager.parseOpenMeteoWeatherJson("""{"current":{"weather_code":0}}"""))
+        assertNull(TouringServicesManager.parseOpenMeteoWeatherJson("not-json"))
+    }
+
+    @Test
+    fun parseOverpassPoisHandlesMalformedJsonAndNullTags() {
+        assertEquals(
+            emptyList<NearbyPoi>(),
+            TouringServicesManager.parseOverpassPoisJson("{invalid", -6.2, 106.8, PoiCategory.FUEL)
+        )
+        val json = """
+            {
+              "elements": [
+                { "type": "node", "lat": -6.2010, "lon": 106.8166, "tags": { "name": null, "brand": null } }
+              ]
+            }
+        """.trimIndent()
+        val pois = TouringServicesManager.parseOverpassPoisJson(json, -6.2, 106.8166, PoiCategory.CLINIC)
+        assertEquals(1, pois.size)
+        assertEquals(PoiCategory.CLINIC.label, pois[0].name)
     }
 }
