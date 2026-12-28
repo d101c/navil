@@ -3,12 +3,15 @@ package com.bandnav.android.service
 import android.util.Base64
 import com.bandnav.android.protocol.MiWearProtocol
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Streams maneuver vectors, and chunked JPEG frames to [com.bandnav.android.BandConstants.BAND_PACKAGE].
  */
 internal class MiBandNavStreamer(private val transport: MiBandSppTransport) {
     private var frameCounter: Int = 1
+    private val frameGeneration = AtomicInteger(0)
+    private var lastFrameBytes: ByteArray? = null
     private var lastVector = ""
     private var lastVectorMs = 0L
     private var lastAppConnectedMs = 0L
@@ -111,6 +114,10 @@ internal class MiBandNavStreamer(private val transport: MiBandSppTransport) {
         onLog: (String) -> Unit
     ): MiBandSppClient.AuthReport {
         return try {
+            if (lastFrameBytes?.contentEquals(jpegBytes) == true) {
+                return MiBandSppClient.AuthReport(true, "Frame unchanged")
+            }
+            val myGen = frameGeneration.incrementAndGet()
             val b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
             // Keep chunks 480B (safe under Mi Band 9 MTU) the band only buffers them, so pacing is short.
             val chunkSize = 480
@@ -126,6 +133,10 @@ internal class MiBandNavStreamer(private val transport: MiBandSppTransport) {
             Thread.sleep(15)
 
             for (i in 0 until total) {
+                if (frameGeneration.get() != myGen) {
+                    onLog("Frame #$id aborted at chunk $i/$total (superseded)")
+                    return MiBandSppClient.AuthReport(true, "Frame #$id aborted")
+                }
                 val start = i * chunkSize
                 val end = minOf(start + chunkSize, b64.length)
                 sendJson(
@@ -137,8 +148,12 @@ internal class MiBandNavStreamer(private val transport: MiBandSppTransport) {
                 )
                 Thread.sleep(15)
             }
+            if (frameGeneration.get() != myGen) {
+                return MiBandSppClient.AuthReport(true, "Frame #$id aborted")
+            }
             // Let Mi Band 9 finish flushing the final writeArrayBuffer chunk before HUD arrow swaps.
             Thread.sleep(20)
+            lastFrameBytes = jpegBytes.copyOf()
 
             val msg = "Frame #$id sent (${jpegBytes.size}B JPEG, $total chunks)"
             onLog(msg)
@@ -157,6 +172,8 @@ internal class MiBandNavStreamer(private val transport: MiBandSppTransport) {
         onLog: (String) -> Unit
     ): MiBandSppClient.AuthReport {
         return try {
+            frameGeneration.incrementAndGet()
+            lastFrameBytes = null
             lastVector = ""
             lastAppConnectedMs = 0L
             val payload = buildIdleJson(phoneBat, gpsOk).toString().toByteArray(Charsets.UTF_8)
@@ -176,6 +193,7 @@ internal class MiBandNavStreamer(private val transport: MiBandSppTransport) {
         onLog: (String) -> Unit
     ): MiBandSppClient.AuthReport {
         return try {
+            lastFrameBytes = null
             transport.sendEncrypted(keys, MiWearProtocol.buildThirdPartyLaunchApp(packageName, fingerprint, uri))
             lastAppConnectedMs = System.currentTimeMillis()
             onLog("Opening Navil on Mi Band 9 ($uri)...")

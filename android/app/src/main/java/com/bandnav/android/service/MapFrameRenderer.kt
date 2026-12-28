@@ -11,6 +11,7 @@ import com.bandnav.android.BandConstants
 import com.bandnav.android.model.GeoCoord
 import com.bandnav.android.model.RouteData
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -29,6 +30,7 @@ data class RenderedFrame(
 /** Offscreen renderer for the dark map segment shown behind the turn arrow on Mi Band 9. */
 object MapFrameRenderer {
     private const val BAND_WIDTH = 192
+    private val lastQualityByConfig = ConcurrentHashMap<Pair<Boolean, Int>, Int>()
 
     /** Set by the application; false skips network tile downloads and renders from disk cache or plain canvas. */
     @Volatile
@@ -160,13 +162,16 @@ object MapFrameRenderer {
         }
 
         val out = ByteArrayOutputStream()
-        var quality = jpegQuality.coerceIn(28, 80)
+        val configKey = landscape to safeZoom
+        val requestedQuality = jpegQuality.coerceIn(28, 80)
+        var quality = lastQualityByConfig[configKey]?.coerceAtMost(requestedQuality) ?: requestedQuality
         finalBmp.compress(Bitmap.CompressFormat.JPEG, quality, out)
         while (out.size() > BandConstants.MAP_MAX_BYTES && quality > 5) {
             quality -= 5
             out.reset()
             finalBmp.compress(Bitmap.CompressFormat.JPEG, quality, out)
         }
+        lastQualityByConfig[configKey] = quality.coerceIn(5, requestedQuality)
         return RenderedFrame(bitmap = finalBmp, jpegBytes = out.toByteArray())
     }
 

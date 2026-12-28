@@ -407,13 +407,14 @@ class BandNavApplication : Application() {
                     _latestDarkMap.value = null
                 }
 
-                // Wake immediately on position, maneuver, off-route, or heading changes; interval only paces when unchanged.
+                // Wake immediately on position, maneuver, off-route, heading, or speed changes; interval only paces when unchanged.
                 withTimeoutOrNull(BandConstants.STREAM_INTERVAL_MS) {
                     navigationRepository.state.first {
                         it.location != state.location ||
                             it.currentStep != state.currentStep ||
                             it.isOffRoute != state.isOffRoute ||
-                            it.headingDegrees != state.headingDegrees
+                            it.headingDegrees != state.headingDegrees ||
+                            it.speedKmh != state.speedKmh
                     }
                 }
             }
