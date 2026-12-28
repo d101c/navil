@@ -150,6 +150,7 @@ class BandNavApplication : Application() {
         var wasSleeping = false
         appScope.launch {
             var mapJob: Job? = null
+            var inFlightMapManeuver: String? = null
             while (true) {
                 val state = navigationRepository.state.value
                 val step = state.currentStep
@@ -345,8 +346,22 @@ class BandNavApplication : Application() {
                         // Skip JPEG render and chunked SPP map upload while sleeping or in arrows-only mode.
                         sendVector()
                         // The map runs beside this loop so it never holds back arrows and distance.
-                        if (!arrowsOnly && !shouldSleep && mapJob?.isActive != true) {
-                            mapJob = launch { sendMap() }
+                        if (!arrowsOnly && !shouldSleep) {
+                            val myManeuver = navStep.maneuver.name
+                            if (mapJob?.isActive == true && inFlightMapManeuver != myManeuver) {
+                                mapJob?.cancel()
+                                mapJob = null
+                            }
+                            if (mapJob?.isActive != true) {
+                                inFlightMapManeuver = myManeuver
+                                mapJob = launch {
+                                    try {
+                                        sendMap()
+                                    } finally {
+                                        if (inFlightMapManeuver == myManeuver) inFlightMapManeuver = null
+                                    }
+                                }
+                            }
                         }
                         if (serviceRunning) {
                             NavilForegroundService.updateText(
@@ -385,6 +400,8 @@ class BandNavApplication : Application() {
                     wasStreaming = true
                 } else {
                     mapJob?.cancel()
+                    mapJob = null
+                    inFlightMapManeuver = null
                     if (wasStreaming && sppClient.isAuthenticated) {
                         sppClient.sendNavIdle(
                             phoneBat = readPhoneBatteryPct(),
@@ -423,7 +440,7 @@ class BandNavApplication : Application() {
 
     /**
      * Uploads the zoomed dark-mode segment map
-     * on start, maneuver change, heading turn >= 15 deg, move >= 10 m, orientation change, or every 12 s.
+     * on start, maneuver change, heading turn >= 10 deg, move >= 5 m, orientation change, or every 5 s.
      */
     private suspend fun sendDarkMapIfNeeded(
         center: GeoCoord?,
