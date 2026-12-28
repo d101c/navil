@@ -160,11 +160,16 @@ struct BandHomeTabView: View {
                         )
                         telemetryRow(
                             label: "Display",
-                            value: bandOrientation == "landscape" ? "Landscape" : "Portrait",
+                            value: bandOrientation == "landscape" ? "Landscape" : "Portrait"
+                        )
+                        telemetryRow(
+                            label: "RPK",
+                            value: rpkVersionText,
+                            valueColor: rpkVersionColor,
                             showsDivider: false
                         )
 
-                        Spacer(minLength: 10)
+                        Spacer(minLength: 8)
 
                         Button {
                             bleManager.launchBandApp()
@@ -184,13 +189,28 @@ struct BandHomeTabView: View {
                                 onOpenTab(.settings)
                             }
                         } label: {
-                            Text(bleManager.isInstallingRpk ? "Installing..." : "Install RPK")
+                            Text(rpkButtonLabel)
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(NavilPrimaryButtonStyle(palette: palette, compact: true))
                         .disabled(bleManager.isInstallingRpk)
                     }
                     .frame(height: 296)
+                }
+
+                if hasRpkUpdate {
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(palette.warning)
+                        Text(rpkUpdateNoticeText)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(palette.ink)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(palette.surfaceMuted, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
 
                 NavilHairline(palette: palette)
@@ -213,6 +233,44 @@ struct BandHomeTabView: View {
         }
     }
 
+    private var isBandAppInstalled: Bool {
+        bleManager.appFingerprints[NavilConstants.bandPackage] != nil
+    }
+
+    private var hasRpkUpdate: Bool {
+        isBandAppInstalled && bleManager.installedRpkVersionCode < NavilConstants.bundledRpkVersionCode
+    }
+
+    private var rpkVersionText: String {
+        if !isBandAppInstalled {
+            return "v\(NavilConstants.bundledRpkVersionName) ready"
+        }
+        if bleManager.installedRpkVersionCode >= NavilConstants.bundledRpkVersionCode {
+            return "v\(bleManager.installedRpkVersionName ?? NavilConstants.bundledRpkVersionName)"
+        }
+        if let installed = bleManager.installedRpkVersionName, !installed.isEmpty {
+            return "v\(installed) → v\(NavilConstants.bundledRpkVersionName)"
+        }
+        return "Update → v\(NavilConstants.bundledRpkVersionName)"
+    }
+
+    private var rpkVersionColor: Color {
+        if hasRpkUpdate { return palette.warning }
+        return isBandAppInstalled ? palette.teal : palette.muted
+    }
+
+    private var rpkButtonLabel: String {
+        if bleManager.isInstallingRpk { return "Installing..." }
+        return hasRpkUpdate ? "Update RPK" : "Install RPK"
+    }
+
+    private var rpkUpdateNoticeText: String {
+        if let installed = bleManager.installedRpkVersionName, !installed.isEmpty {
+            return "New RPK v\(NavilConstants.bundledRpkVersionName) available (installed v\(installed))."
+        }
+        return "New RPK v\(NavilConstants.bundledRpkVersionName) available. Tap Update RPK."
+    }
+
     private func telemetryRow(
         label: String,
         value: String,
@@ -230,7 +288,7 @@ struct BandHomeTabView: View {
                     .foregroundStyle(valueColor ?? palette.ink)
                     .lineLimit(1)
             }
-            .frame(minHeight: 40)
+            .frame(minHeight: 34)
             if showsDivider {
                 NavilHairline(palette: palette)
             }

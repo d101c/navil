@@ -23,6 +23,28 @@ final class MiBandBLEManager: NSObject, ObservableObject {
     @Published var latestDarkMapImage: UIImage?
     @Published var batteryPercent: Int?
     @Published var firmwareVersion: String?
+    @Published var installedRpkVersionCode: Int = UserDefaults.standard.integer(forKey: "installed_rpk_version_code") {
+        didSet { UserDefaults.standard.set(installedRpkVersionCode, forKey: "installed_rpk_version_code") }
+    }
+    @Published var installedRpkVersionName: String? = UserDefaults.standard.string(forKey: "installed_rpk_version_name") {
+        didSet {
+            if let installedRpkVersionName {
+                UserDefaults.standard.set(installedRpkVersionName, forKey: "installed_rpk_version_name")
+            } else {
+                UserDefaults.standard.removeObject(forKey: "installed_rpk_version_name")
+            }
+        }
+    }
+
+    func markInstalledRpk(versionName: String, versionCode: Int) {
+        installedRpkVersionName = versionName
+        installedRpkVersionCode = versionCode
+    }
+
+    func clearInstalledRpkVersion() {
+        installedRpkVersionName = nil
+        installedRpkVersionCode = 0
+    }
 
     private var centralManager: CBCentralManager!
     private var peripherals: [UUID: CBPeripheral] = [:]
@@ -554,13 +576,18 @@ final class MiBandBLEManager: NSObject, ObservableObject {
             }
             if cmd.firstVarint(1) == 20, let rpkMsg = cmd.firstBytes(22).map(MiWearProtocol.parsePb) {
                 if let rpkList = rpkMsg.firstBytes(1).map(MiWearProtocol.parsePb) {
+                    var seenPackages = Set<String>()
                     if let items = rpkList.bytes[1] {
                         for raw in items {
                             let item = MiWearProtocol.parsePb(raw)
                             if let pkg = item.firstString(1), let fp = item.firstBytes(2) {
                                 appFingerprints[pkg] = fp
+                                seenPackages.insert(pkg)
                             }
                         }
+                    }
+                    if !seenPackages.isEmpty && !seenPackages.contains(NavilConstants.bandPackage) {
+                        clearInstalledRpkVersion()
                     }
                     appendLog("RpkList: \(appFingerprints.keys.sorted().joined(separator: ", "))")
                     installer.didReceiveRpkList()
