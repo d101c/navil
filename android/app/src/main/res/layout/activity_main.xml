@@ -24,8 +24,9 @@
         android:background="@color/navil_surface"
         app:elevation="0dp"
         app:itemActiveIndicatorStyle="@style/Widget.Navil.BottomNav.ActiveIndicator"
-        app:itemIconTint="@color/navil_ink"
-        app:itemTextColor="@color/navil_ink"
+        app:itemIconTint="@color/bottom_nav_content"
+        app:itemTextColor="@color/bottom_nav_content"
+        app:labelVisibilityMode="labeled"
         app:menu="@menu/bottom_nav_menu" />
 
 </LinearLayout>

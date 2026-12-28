@@ -2,8 +2,9 @@
 <resources>
     <style name="Theme.Navil" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="colorPrimary">@color/navil_teal</item>
-        <item name="colorOnPrimary">@android:color/white</item>
-        <item name="colorSurface">@color/navil_bg</item>
+        <item name="colorOnPrimary">@color/navil_on_teal</item>
+        <item name="colorSurface">@color/navil_surface</item>
+        <item name="colorOnSurface">@color/navil_ink</item>
         <item name="android:windowBackground">@color/navil_bg</item>
         <item name="android:statusBarColor">@color/navil_bg</item>
         <item name="android:windowLightStatusBar">false</item>

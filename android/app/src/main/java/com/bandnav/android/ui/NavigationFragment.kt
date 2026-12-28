@@ -238,14 +238,17 @@ class NavigationFragment : Fragment() {
                     spp.statusText.collect { _ ->
                         _binding?.let { b ->
                             val connected = spp.isAuthenticated
-                            b.bandPill.text = if (connected) "● Band" else "○ Band"
+                            b.bandPill.text = if (connected) "Band connected" else "Band offline"
                             b.bandPill.setBackgroundResource(
                                 if (connected) R.drawable.bg_pill_teal
                                 else R.drawable.bg_pill_outline
                             )
-                            val ink = ContextCompat.getColor(requireContext(), R.color.navil_ink)
+                            val ctx = requireContext()
                             b.bandPill.setTextColor(
-                                if (connected) Color.WHITE else ink
+                                ContextCompat.getColor(
+                                    ctx,
+                                    if (connected) R.color.navil_on_teal else R.color.navil_ink
+                                )
                             )
                         }
                     }
@@ -289,11 +292,10 @@ class NavigationFragment : Fragment() {
             if (state.northUpLocked) R.drawable.bg_pill_outline else R.drawable.bg_pill_teal
         )
         binding.compassLockPill.setTextColor(
-            if (state.northUpLocked) {
-                ContextCompat.getColor(requireContext(), R.color.navil_ink)
-            } else {
-                Color.WHITE
-            }
+            ContextCompat.getColor(
+                requireContext(),
+                if (state.northUpLocked) R.color.navil_ink else R.color.navil_on_teal
+            )
         )
 
         val targetOrientation = if (state.northUpLocked || !state.isNavigating) 0f else -state.headingDegrees
@@ -514,7 +516,6 @@ class NavigationFragment : Fragment() {
 
     private fun renderSavedPlaces(saved: SavedPlacesModel, state: NavUiState) {
         val b = _binding ?: return
-        val ink = ContextCompat.getColor(requireContext(), R.color.navil_ink)
         b.homeChip.text = if (saved.home != null) "Home ✓" else "Home"
         b.workChip.text = if (saved.work != null) "Work ✓" else "Work"
         b.favoritesChip.text = if (saved.favorites.isNotEmpty()) {
@@ -530,7 +531,10 @@ class NavigationFragment : Fragment() {
             b.savePlaceButton.setBackgroundResource(
                 if (isFav) R.drawable.bg_pill_teal else R.drawable.bg_pill_outline
             )
-            b.savePlaceButton.setTextColor(if (isFav) Color.WHITE else ink)
+            val ctx = requireContext()
+            b.savePlaceButton.setTextColor(
+                ContextCompat.getColor(ctx, if (isFav) R.color.navil_on_teal else R.color.navil_ink)
+            )
         } else {
             b.savePlaceButton.visibility = View.GONE
         }

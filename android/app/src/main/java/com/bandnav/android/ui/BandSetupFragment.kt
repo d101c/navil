@@ -1,16 +1,17 @@
 package com.bandnav.android.ui
 
-import android.graphics.Color
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.bandnav.android.BandNavApplication
+import com.bandnav.android.R
 import com.bandnav.android.databinding.FragmentBandSetupBinding
 import com.bandnav.android.model.BleUiState
 import com.bandnav.android.service.MiFitnessKeyStore
@@ -56,7 +57,7 @@ class BandSetupFragment : Fragment() {
                 savedMac?.let { add("MAC $it") }
                 savedKey?.let { add("Key ${it.take(4)}••••${it.takeLast(4)}") }
             }
-            binding.keyStatusText.setTextColor(Color.rgb(22, 130, 62))
+            binding.keyStatusText.setTextColor(ContextCompat.getColor(requireContext(), R.color.navil_teal))
             binding.keyStatusText.text = "Saved: ${parts.joinToString(" · ")}"
         }
     }
@@ -81,13 +82,13 @@ class BandSetupFragment : Fragment() {
                     }
                     val macDisplay = validatedMac ?: app.preferences.macAddress
                     val macPart = macDisplay?.let { " · MAC $it" }.orEmpty()
-                    binding.keyStatusText.setTextColor(Color.rgb(22, 130, 62))
+                    binding.keyStatusText.setTextColor(ContextCompat.getColor(requireContext(), R.color.navil_teal))
                     binding.keyStatusText.text =
                         "Saved: ${info.deviceName} · Key ${info.preview}$macPart"
                 }
                 .onFailure { err ->
                     validatedKeyHex = null
-                    binding.keyStatusText.setTextColor(Color.rgb(198, 40, 40))
+                    binding.keyStatusText.setTextColor(ContextCompat.getColor(requireContext(), R.color.navil_danger_text))
                     binding.keyStatusText.text = err.message ?: "Invalid key."
                 }
         }
@@ -97,12 +98,12 @@ class BandSetupFragment : Fragment() {
             val keyHex = parsed?.keyHex ?: validatedKeyHex ?: app.preferences.authKeyHex
             val mac = parsed?.macAddress ?: validatedMac ?: app.bleManager.lastConnectedAddress ?: app.preferences.macAddress
             if (keyHex == null) {
-                binding.keyStatusText.setTextColor(Color.rgb(198, 40, 40))
+                binding.keyStatusText.setTextColor(ContextCompat.getColor(requireContext(), R.color.navil_danger_text))
                 binding.keyStatusText.text = "Paste your 32-hex authKey first."
                 return@setOnClickListener
             }
             if (mac == null) {
-                binding.keyStatusText.setTextColor(Color.rgb(198, 40, 40))
+                binding.keyStatusText.setTextColor(ContextCompat.getColor(requireContext(), R.color.navil_danger_text))
                 binding.keyStatusText.text = "No MAC address yet. Scan and select your Mi Band 9 first."
                 return@setOnClickListener
             }
@@ -120,7 +121,7 @@ class BandSetupFragment : Fragment() {
             // Disconnect BLE GATT first so the band accepts SPP RFCOMM cleanly.
             ble.disconnect()
             binding.authSppButton.isEnabled = false
-            binding.keyStatusText.setTextColor(Color.rgb(26, 84, 235))
+            binding.keyStatusText.setTextColor(ContextCompat.getColor(requireContext(), R.color.navil_teal))
             binding.keyStatusText.text = "Authenticating SPP with $mac..."
 
             viewLifecycleOwner.lifecycleScope.launch {
@@ -134,12 +135,17 @@ class BandSetupFragment : Fragment() {
                 ble.logExternal(report.details)
                 _binding?.let { b ->
                     b.authSppButton.isEnabled = true
-                    b.keyStatusText.setTextColor(
-                        if (report.authenticated) Color.rgb(22, 130, 62) else Color.rgb(198, 40, 40)
-                    )
+                    val colorRes = if (report.authenticated) R.color.navil_teal else R.color.navil_danger_text
+                    b.keyStatusText.setTextColor(ContextCompat.getColor(requireContext(), colorRes))
                     b.keyStatusText.text = report.details
                 }
             }
+        }
+
+        binding.diagnosticsToggle.setOnClickListener {
+            val showing = binding.diagnosticsContainer.visibility == View.VISIBLE
+            binding.diagnosticsContainer.visibility = if (showing) View.GONE else View.VISIBLE
+            binding.diagnosticsToggle.text = if (showing) "Show diagnostics" else "Hide diagnostics"
         }
 
         binding.installRpkButton.setOnClickListener { installBundledRpk() }
@@ -234,9 +240,8 @@ class BandSetupFragment : Fragment() {
             ble.logExternal(report.details)
             _binding?.let { b ->
                 b.installRpkButton.isEnabled = true
-                b.keyStatusText.setTextColor(
-                    if (report.authenticated) Color.rgb(22, 130, 62) else Color.rgb(198, 40, 40)
-                )
+                val colorRes = if (report.authenticated) R.color.navil_teal else R.color.navil_danger_text
+                b.keyStatusText.setTextColor(ContextCompat.getColor(requireContext(), colorRes))
                 b.keyStatusText.text = report.details
             }
         }

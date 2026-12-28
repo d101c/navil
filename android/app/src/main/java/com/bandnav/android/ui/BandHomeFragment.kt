@@ -177,6 +177,13 @@ class BandHomeFragment : Fragment() {
                 .setPositiveButton("Close", null)
                 .show()
         }
+
+        binding.recentActivityToggle.setOnClickListener {
+            val showing = binding.recentLogText.visibility == View.VISIBLE
+            binding.recentLogText.visibility = if (showing) View.GONE else View.VISIBLE
+            binding.recentActivityToggle.text =
+                if (showing) "Recent activity (show)" else "Recent activity (hide)"
+        }
     }
 
     private fun updateRidingPrefsSummary() {
@@ -304,15 +311,16 @@ class BandHomeFragment : Fragment() {
     private fun updateOrientationPills(orientation: String) {
         val ctx = context ?: return
         val ink = ContextCompat.getColor(ctx, R.color.navil_ink)
+        val onTeal = ContextCompat.getColor(ctx, R.color.navil_on_teal)
         val isLandscape = orientation == BandPreferences.ORIENTATION_LANDSCAPE
         binding.orientPortraitPill.setBackgroundResource(
-            if (!isLandscape) R.drawable.bg_pill_teal else R.drawable.bg_pill_outline
+            if (!isLandscape) R.drawable.bg_button_primary else R.drawable.bg_button_secondary
         )
-        binding.orientPortraitPill.setTextColor(if (!isLandscape) Color.WHITE else ink)
+        binding.orientPortraitPill.setTextColor(if (!isLandscape) onTeal else ink)
         binding.orientLandscapePill.setBackgroundResource(
-            if (isLandscape) R.drawable.bg_pill_teal else R.drawable.bg_pill_outline
+            if (isLandscape) R.drawable.bg_button_primary else R.drawable.bg_button_secondary
         )
-        binding.orientLandscapePill.setTextColor(if (isLandscape) Color.WHITE else ink)
+        binding.orientLandscapePill.setTextColor(if (isLandscape) onTeal else ink)
     }
 
     private fun observeState() {
@@ -380,23 +388,25 @@ class BandHomeFragment : Fragment() {
         }
 
         val teal = ContextCompat.getColor(ctx, R.color.navil_teal)
+        val onTeal = ContextCompat.getColor(ctx, R.color.navil_on_teal)
         val muted = ContextCompat.getColor(ctx, R.color.navil_muted)
         val ink = ContextCompat.getColor(ctx, R.color.navil_ink)
-        val surface = ContextCompat.getColor(ctx, R.color.navil_surface)
         val surfaceMuted = ContextCompat.getColor(ctx, R.color.navil_surface_muted)
 
         if (snap.authenticated) {
+            binding.statusDot.setBackgroundResource(R.drawable.bg_dot_status_on)
             binding.statusPill.text = "Connected"
             binding.statusPill.setTextColor(teal)
             binding.connectButton.text = "Disconnect"
             binding.connectButton.setBackgroundColor(surfaceMuted)
             binding.connectButton.setTextColor(ink)
         } else {
+            binding.statusDot.setBackgroundResource(R.drawable.bg_dot_status_off)
             binding.statusPill.text = if (snap.status == "Connecting...") "Connecting..." else "Disconnected"
             binding.statusPill.setTextColor(muted)
             binding.connectButton.text = "Connect"
             binding.connectButton.setBackgroundColor(teal)
-            binding.connectButton.setTextColor(surface)
+            binding.connectButton.setTextColor(onTeal)
         }
 
         binding.batteryValueText.text = snap.battery?.let { "$it%" } ?: "-"
