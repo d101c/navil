@@ -1,5 +1,6 @@
 package com.bandnav.android.ui
 
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Paint
 import android.os.Bundle
@@ -10,8 +11,10 @@ import android.view.inputmethod.EditorInfo
 import android.widget.ArrayAdapter
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -19,6 +22,10 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.bandnav.android.BandNavApplication
 import com.bandnav.android.R
 import com.bandnav.android.data.SavedPlacesModel
+import com.bandnav.android.data.TripHistoryManager
+import com.bandnav.android.data.TripRecord
+import com.bandnav.android.data.TripRecorder
+import java.io.File
 import com.bandnav.android.databinding.FragmentNavigationBinding
 import com.bandnav.android.databinding.SheetBandPreviewBinding
 import com.bandnav.android.model.GeoCoord
@@ -132,6 +139,9 @@ class NavigationFragment : Fragment() {
             renderTollPill(avoid)
         }
         binding.altRouteButton.setOnClickListener { app.navigationRepository.useAlternativeRoute() }
+        binding.recordTripButton.setOnClickListener { toggleTripRecording() }
+        binding.tripHistoryButton.setOnClickListener { showTripHistoryDialog() }
+        updateRecordButton()
         binding.previewButton.setOnClickListener { showBandPreviewSheet() }
         binding.simulateButton.setOnClickListener {
             val navRepo = app.navigationRepository
@@ -340,9 +350,18 @@ class NavigationFragment : Fragment() {
             }
             binding.hudSpeed.text = "${state.speedKmh} km/h"
             binding.hudArrow.setImageResource(step.maneuver.arrowIcon())
+            val next = state.nextStep
+            if (next != null) {
+                val exitSuffix = if (next.roundaboutExit > 0) " (exit ${next.roundaboutExit})" else ""
+                binding.hudNextTurn.text = "Then: ${next.maneuver.label}$exitSuffix · ${next.formattedDistance()}"
+                binding.hudNextTurn.visibility = View.VISIBLE
+            } else {
+                binding.hudNextTurn.visibility = View.GONE
+            }
         } else {
             binding.hudCard.visibility = View.GONE
             binding.hudMeta.visibility = View.GONE
+            binding.hudNextTurn.visibility = View.GONE
             binding.stopButton.visibility = View.GONE
         }
 
@@ -577,12 +596,111 @@ class NavigationFragment : Fragment() {
 
     private fun TurnManeuver.arrowIcon(): Int = when (this) {
         TurnManeuver.STRAIGHT -> R.drawable.nav_straight
-        TurnManeuver.TURN_LEFT -> R.drawable.nav_left
-        TurnManeuver.TURN_RIGHT -> R.drawable.nav_right
-        TurnManeuver.SLIGHT_LEFT -> R.drawable.nav_slight_left
-        TurnManeuver.SLIGHT_RIGHT -> R.drawable.nav_slight_right
-        TurnManeuver.U_TURN -> R.drawable.nav_uturn
+        TurnManeuver.TURN_LEFT, TurnManeuver.SHARP_LEFT -> R.drawable.nav_left
+        TurnManeuver.TURN_RIGHT, TurnManeuver.SHARP_RIGHT -> R.drawable.nav_right
+        TurnManeuver.SLIGHT_LEFT, TurnManeuver.KEEP_LEFT, TurnManeuver.FORK_LEFT -> R.drawable.nav_slight_left
+        TurnManeuver.SLIGHT_RIGHT, TurnManeuver.KEEP_RIGHT, TurnManeuver.FORK_RIGHT -> R.drawable.nav_slight_right
+        TurnManeuver.U_TURN, TurnManeuver.ROUNDABOUT -> R.drawable.nav_uturn
         TurnManeuver.ARRIVE -> R.drawable.nav_arrive
+    }
+
+    private fun updateRecordButton() {
+        val recording = TripRecorder.isRecording
+        binding.recordTripButton.text = if (recording) "Stop Rec" else "Record Trip"
+        val tintRes = if (recording) R.color.navil_danger else R.color.navil_ink
+        binding.recordTripButton.setBackgroundColor(ContextCompat.getColor(requireContext(), tintRes))
+        binding.recordTripButton.setTextColor(
+            ContextCompat.getColor(
+                requireContext(),
+                if (recording) android.R.color.white else R.color.navil_on_ink
+            )
+        )
+    }
+
+    private fun toggleTripRecording() {
+        val ctx = requireContext()
+        if (!TripRecorder.isRecording) {
+            TripRecorder.start()
+            updateRecordButton()
+            Toast.makeText(ctx, "Trip recording started", Toast.LENGTH_SHORT).show()
+            return
+        }
+        TripRecorder.stop()
+        updateRecordButton()
+        val destName = app.navigationRepository.state.value.activeDestination?.name
+        val title = destName?.takeIf { it.isNotBlank() }?.let { "Trip to $it" } ?: "Navil Trip"
+        val record = TripRecorder.buildTripRecord(title, app.preferences.travelMode.name)
+        if (record == null) {
+            Toast.makeText(ctx, "Not enough GPS points to save trip", Toast.LENGTH_SHORT).show()
+            return
+        }
+        TripHistoryManager.saveTrip(ctx, record)
+        Toast.makeText(ctx, "Trip saved (${formatDistanceMeters(record.distanceMeters)})", Toast.LENGTH_SHORT).show()
+        AlertDialog.Builder(ctx)
+            .setTitle("Trip Saved")
+            .setMessage("${record.title} · ${formatDistanceMeters(record.distanceMeters)} · ${TripHistoryManager.formatCompactDuration(record.durationSeconds)}")
+            .setPositiveButton("Open Report") { _, _ -> openTripReport(record.id) }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showTripHistoryDialog() {
+        val ctx = requireContext()
+        val trips = TripHistoryManager.loadTrips(ctx)
+        if (trips.isEmpty()) {
+            AlertDialog.Builder(ctx)
+                .setTitle("Trip History")
+                .setMessage("No saved trips yet.")
+                .setPositiveButton("OK", null)
+                .show()
+            return
+        }
+        val labels = trips.map { rec ->
+            "${rec.title} · ${formatDistanceMeters(rec.distanceMeters)} · ${TripHistoryManager.formatCompactDuration(rec.durationSeconds)}"
+        }.toTypedArray()
+        AlertDialog.Builder(ctx)
+            .setTitle("Trip History")
+            .setItems(labels) { _, which -> showTripActionsDialog(trips[which]) }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showTripActionsDialog(record: TripRecord) {
+        val ctx = requireContext()
+        AlertDialog.Builder(ctx)
+            .setTitle(record.title)
+            .setItems(arrayOf("Open Report", "Share GPX")) { _, which ->
+                if (which == 0) openTripReport(record.id) else shareTripGpx(record)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun openTripReport(tripId: String) {
+        val intent = Intent(requireContext(), TripReportActivity::class.java)
+            .putExtra(TripReportActivity.EXTRA_TRIP_ID, tripId)
+        startActivity(intent)
+    }
+
+    private fun shareTripGpx(record: TripRecord) {
+        val ctx = requireContext()
+        val gpx = TripRecorder.exportPointsToGpx(record.points, record.title)
+        if (gpx == null) {
+            Toast.makeText(ctx, "No track points to export", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val safeName = record.id.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+        val dir = File(ctx.cacheDir, "shared_gpx").apply { mkdirs() }
+        val file = File(dir, "$safeName.gpx")
+        file.writeText(gpx, Charsets.UTF_8)
+        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/gpx+xml"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, "${record.title}.gpx")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        startActivity(Intent.createChooser(shareIntent, "Share GPX"))
     }
 
     private fun showBandPreviewSheet() {

@@ -141,7 +141,8 @@ internal object ValhallaRoute {
                         distanceMeters = maneuver.optDouble("length", 0.0) * 1000.0,
                         streetName = maneuver.optJSONArray("street_names")?.optString(0)
                             ?.takeIf { it.isNotBlank() } ?: destinationName,
-                        endCoord = stitchedGeometry[globalIdx]
+                        endCoord = stitchedGeometry[globalIdx],
+                        roundaboutExit = maneuver.optInt("roundabout_exit_count", 0).coerceAtLeast(0)
                     )
                 )
             }

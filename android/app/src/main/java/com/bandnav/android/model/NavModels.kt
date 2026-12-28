@@ -13,6 +13,13 @@ enum class TurnManeuver(val label: String) {
     TURN_RIGHT("Turn right"),
     SLIGHT_LEFT("Slight left"),
     SLIGHT_RIGHT("Slight right"),
+    SHARP_LEFT("Sharp left"),
+    SHARP_RIGHT("Sharp right"),
+    KEEP_LEFT("Keep left"),
+    KEEP_RIGHT("Keep right"),
+    FORK_LEFT("Fork left"),
+    FORK_RIGHT("Fork right"),
+    ROUNDABOUT("Roundabout"),
     U_TURN("U-turn"),
     ARRIVE("Arrive");
 
@@ -20,11 +27,18 @@ enum class TurnManeuver(val label: String) {
         // Valhalla DirectionsLeg.Maneuver.Type values.
         fun fromValhalla(type: Int): TurnManeuver = when (type) {
             4, 5, 6 -> ARRIVE
-            10, 11 -> TURN_RIGHT
-            14, 15 -> TURN_LEFT
+            9, 37 -> SLIGHT_RIGHT
+            10 -> TURN_RIGHT
+            11 -> SHARP_RIGHT
             12, 13 -> U_TURN
-            9, 18, 20, 23, 37 -> SLIGHT_RIGHT
-            16, 19, 21, 24, 38 -> SLIGHT_LEFT
+            14 -> SHARP_LEFT
+            15 -> TURN_LEFT
+            16, 38 -> SLIGHT_LEFT
+            18, 23 -> KEEP_RIGHT
+            19, 24 -> KEEP_LEFT
+            20 -> FORK_RIGHT
+            21 -> FORK_LEFT
+            26, 27 -> ROUNDABOUT
             else -> STRAIGHT
         }
 
@@ -33,7 +47,14 @@ enum class TurnManeuver(val label: String) {
             val m = modifier.orEmpty().lowercase()
             return when {
                 t == "arrive" -> ARRIVE
+                t == "roundabout" || t == "rotary" || t.contains("roundabout") -> ROUNDABOUT
                 m.contains("uturn") -> U_TURN
+                m.contains("sharp left") -> SHARP_LEFT
+                m.contains("sharp right") -> SHARP_RIGHT
+                t == "fork" && m.contains("left") -> FORK_LEFT
+                t == "fork" && m.contains("right") -> FORK_RIGHT
+                (t == "off ramp" || t == "on ramp") && m.contains("left") -> KEEP_LEFT
+                (t == "off ramp" || t == "on ramp") && m.contains("right") -> KEEP_RIGHT
                 m.contains("slight left") -> SLIGHT_LEFT
                 m.contains("slight right") -> SLIGHT_RIGHT
                 m.contains("left") -> TURN_LEFT
@@ -54,7 +75,8 @@ data class NavStep(
     val maneuver: TurnManeuver,
     val distanceMeters: Double,
     val streetName: String,
-    val endCoord: GeoCoord
+    val endCoord: GeoCoord,
+    val roundaboutExit: Int = 0
 ) {
     fun formattedDistance(): String = formatDistanceMeters(distanceMeters)
 }
@@ -76,6 +98,7 @@ data class NavUiState(
     val searchResults: List<PlaceResult> = emptyList(),
     val activeRoute: RouteData? = null,
     val currentStep: NavStep? = null,
+    val nextStep: NavStep? = null,
     val isNavigating: Boolean = false,
     val isRerouting: Boolean = false,
     val errorMessage: String? = null,
@@ -86,7 +109,9 @@ data class NavUiState(
     val offRouteMeters: Int = 0,
     val northUpLocked: Boolean = false,
     val viaPoints: List<PlaceResult> = emptyList(),
-    val activeDestination: PlaceResult? = null
+    val activeDestination: PlaceResult? = null,
+    val phoneBatteryPct: Int = -1,
+    val gpsOk: Boolean = false
 )
 
 data class BandDevice(

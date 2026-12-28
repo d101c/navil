@@ -87,6 +87,10 @@ class BandPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_DIRECTIONAL_VIBRATION, true)
         set(value) = prefs.edit().putBoolean(KEY_DIRECTIONAL_VIBRATION, value).apply()
 
+    var callSyncEnabled: Boolean
+        get() = prefs.getBoolean(KEY_CALL_SYNC_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_CALL_SYNC_ENABLED, value).apply()
+
     fun applyAppTheme() {
         AppCompatDelegate.setDefaultNightMode(
             if (darkMode) AppCompatDelegate.MODE_NIGHT_YES else AppCompatDelegate.MODE_NIGHT_NO
@@ -122,5 +126,6 @@ class BandPreferences(context: Context) {
         private const val KEY_VIBRATE_SHORT_M = "vibrate_short_meters"
         private const val KEY_VIBRATE_LONG_M = "vibrate_long_meters"
         private const val KEY_DIRECTIONAL_VIBRATION = "directional_vibration"
+        private const val KEY_CALL_SYNC_ENABLED = "call_sync_enabled"
     }
 }
