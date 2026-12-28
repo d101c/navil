@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "com.bandnav.android"
+    namespace = "com.navil.android"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.bandnav.android"
+        applicationId = "com.navil.android"
         minSdk = 26
         targetSdk = 34
         versionCode = 59
