@@ -15,6 +15,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.security.SecureRandom
+import java.util.zip.ZipInputStream
+import org.json.JSONObject
 
 /**
  * Facade for Xiaomi Smart Band 9 Classic Bluetooth SPP (RFCOMM channel 5).
@@ -63,6 +65,16 @@ class MiBandSppClient(context: Context) {
 
     private val _firmwareVersion = MutableStateFlow<String?>(null)
     val firmwareVersion: StateFlow<String?> = _firmwareVersion
+
+    private val _isNavilRpkInstalled = MutableStateFlow<Boolean?>(null)
+    val isNavilRpkInstalled: StateFlow<Boolean?> = _isNavilRpkInstalled
+
+    val bundledRpkVersion: RpkVersionInfo? by lazy { readBundledRpkVersion() }
+
+    data class RpkVersionInfo(
+        val versionName: String,
+        val versionCode: Int
+    )
 
     val isAuthenticated: Boolean
         get() = sessionKeys != null && transport.isConnected
@@ -231,6 +243,9 @@ class MiBandSppClient(context: Context) {
             onRemoved = {
                 appFingerprints.remove(packageName)
                 appDisplayNames.remove(packageName)
+                if (packageName == BandConstants.BAND_PACKAGE) {
+                    _isNavilRpkInstalled.value = false
+                }
             },
             onLog = onLog
         )
@@ -266,7 +281,15 @@ class MiBandSppClient(context: Context) {
             runCatching { assets.open(BandConstants.RPK_ASSET).use { it.readBytes() } }.getOrNull()
         }
         if (bytes == null || bytes.isEmpty()) return AuthReport(false, "Bundled RPK not found.")
-        return installRpkWithRetry(prefs, BandConstants.BAND_PACKAGE, bytes, onLog = onLog)
+        val report = installRpkWithRetry(prefs, BandConstants.BAND_PACKAGE, bytes, onLog = onLog)
+        if (report.authenticated) {
+            bundledRpkVersion?.let { v ->
+                prefs.installedRpkVersionCode = v.versionCode
+                prefs.installedRpkVersionName = v.versionName
+            }
+            _isNavilRpkInstalled.value = true
+        }
+        return report
     }
 
     /** Installs the watchface shipped in the APK assets. */
@@ -340,6 +363,7 @@ class MiBandSppClient(context: Context) {
         _batteryPercent.value = null
         _installedAppCount.value = null
         _firmwareVersion.value = null
+        _isNavilRpkInstalled.value = null
         transport.close()
     }
 
@@ -522,6 +546,7 @@ class MiBandSppClient(context: Context) {
                 displayName
             }
             _installedAppCount.value = apps.size
+            _isNavilRpkInstalled.value = appFingerprints.containsKey(BandConstants.BAND_PACKAGE)
             if (apps.isNotEmpty()) {
                 return "Apps(${apps.size})=${apps.take(5).joinToString(",")}"
             }
@@ -530,8 +555,32 @@ class MiBandSppClient(context: Context) {
         return MiWearProtocol.bytesToHex(raw.take(24).toByteArray())
     }
 
+    private fun readBundledRpkVersion(): RpkVersionInfo? = runCatching {
+        assets.open(BandConstants.RPK_ASSET).use { input ->
+            ZipInputStream(input).use { zip ->
+                var entry = zip.nextEntry
+                while (entry != null) {
+                    if (entry.name == "manifest.json" || entry.name.endsWith("/manifest.json")) {
+                        val text = zip.readBytes().toString(Charsets.UTF_8)
+                        return@runCatching parseRpkManifestVersion(text)
+                    }
+                    zip.closeEntry()
+                    entry = zip.nextEntry
+                }
+                null
+            }
+        }
+    }.getOrNull()
+
     internal companion object {
         private val CMD_ACTION_REGEX = Regex("\"action\"\\s*:\\s*\"([a-z_]+)\"")
+
+        fun parseRpkManifestVersion(manifestJson: String): RpkVersionInfo? = runCatching {
+            val obj = JSONObject(manifestJson)
+            val name = obj.optString("versionName", "").trim()
+            val code = obj.optInt("versionCode", 0)
+            if (name.isEmpty() || code <= 0) null else RpkVersionInfo(name, code)
+        }.getOrNull()
 
         fun extractBandCommandAction(decodedBytes: ByteArray): String? {
             val text = decodedBytes.toString(Charsets.UTF_8)

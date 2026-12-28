@@ -14,5 +14,6 @@
     <color name="navil_danger">#DC2626</color>
     <color name="navil_on_danger">#FFFFFF</color>
     <color name="navil_danger_text">#F87171</color>
+    <color name="navil_warning_text">#FBBF24</color>
     <color name="ic_launcher_background">#18181B</color>
 </resources>
