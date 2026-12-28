@@ -15,8 +15,34 @@
 
     <!-- Vela FW 2.3.98 <stack>: position direct children with margin-left/top and hex colors only -->
     <stack if="{{showPortrait}}" class="portrait-wrap">
-      <div class="p-bg-wrap" onclick="cycleZoom">
+      <div if="{{!arrowsOnly}}" class="p-bg-wrap" onclick="cycleZoom">
         <image if="{{showMapImage}}" class="top-map-portrait" src="{{mapSrc}}"></image>
+      </div>
+      <canvas if="{{arrowsOnly}}" id="portRingCanvas" class="p-ring-canvas"></canvas>
+      <div if="{{arrowsOnly}}" class="p-ao-wrap">
+        <div class="p-ao-hero">
+          <stack class="p-ao-arrow-wrap">
+            <image class="p-ao-arrow" src="{{arrowSrc}}"></image>
+            <div if="{{roundaboutExit > 0}}" class="p-ao-exit-badge">
+              <text class="p-ao-exit-txt">{{roundaboutExit}}</text>
+            </div>
+          </stack>
+          <text class="p-ao-dist">{{distance}}</text>
+          <text if="{{street}}" class="p-ao-street">{{street}}</text>
+          <div if="{{showNextTurn && !showActions}}" class="p-ao-next-pill">
+            <image class="next-arrow" src="{{nextArrowSrc}}"></image>
+            <text if="{{nextDistance}}" class="next-dist">{{nextDistance}}</text>
+          </div>
+        </div>
+        <div class="p-ao-divider"></div>
+        <div class="p-ao-telemetry">
+          <div class="p-ao-speed" onclick="toggleArrowsOnly">
+            <text class="p-ao-speed-txt" style="color:{{speedColor}};">{{speed}}</text>
+            <div class="unit-gap"></div>
+            <text class="unit">{{unit}}</text>
+          </div>
+          <text class="p-ao-status" style="color:{{statusColor}};">{{status}}</text>
+        </div>
       </div>
       <div class="p-clock-pill" onclick="toggleNorthUp">
         <text class="clock">{{clock}}</text>
@@ -27,7 +53,7 @@
       <div if="{{statusBadge}}" class="p-badge-pill">
         <text class="p-badge-text" style="color:{{statusBadgeColor}};">{{statusBadge}}</text>
       </div>
-      <div if="{{showNextTurn && !showActions}}" class="p-next-pill">
+      <div if="{{!arrowsOnly && showNextTurn && !showActions}}" class="p-next-pill">
         <image class="next-arrow" src="{{nextArrowSrc}}"></image>
         <text if="{{nextDistance}}" class="next-dist">{{nextDistance}}</text>
       </div>
@@ -42,7 +68,7 @@
           <text class="act-txt">Stop</text>
         </div>
       </div>
-      <div class="p-bottom-card">
+      <div if="{{!arrowsOnly}}" class="p-bottom-card">
         <div if="{{showProgress}}" class="progress-track">
           <div class="progress-fill" style="width:{{progressWidth}}px;background-color:{{progressColor}};"></div>
         </div>
@@ -66,11 +92,11 @@
     </stack>
 
     <stack if="{{showLandscape}}" class="landscape-wrap">
-      <div class="l-bg-wrap">
+      <div if="{{!arrowsOnly}}" class="l-bg-wrap">
         <image if="{{showMapImage}}" class="top-map-landscape" src="{{mapSrc}}"></image>
       </div>
-      <div class="l-seam"></div>
-      <div class="l-bottom-card">
+      <div if="{{!arrowsOnly}}" class="l-seam"></div>
+      <div if="{{!arrowsOnly}}" class="l-bottom-card">
         <!-- 90deg CCW mapping: physical flex-direction:column runs L->R (Left col / Right col); physical row runs Bottom->Top -->
         <div class="l-col-left">
           <div class="l-dist-row">
@@ -95,12 +121,40 @@
           </div>
         </div>
       </div>
-      <div if="{{landStatusDotColor}}" class="l-status-dot" style="background-color:{{landStatusDotColor}};"></div>
+      <div if="{{!arrowsOnly && landStatusDotColor}}" class="l-status-dot" style="background-color:{{landStatusDotColor}};"></div>
+      <div if="{{arrowsOnly}}" class="l-ao-wrap">
+        <div class="l-ao-left">
+          <stack class="l-ao-arrow-wrap">
+            <image class="l-ao-arrow" src="{{landArrowSrc}}"></image>
+            <image if="{{landExitSrc}}" class="l-ao-exit-badge" src="{{landExitSrc}}"></image>
+          </stack>
+          <div class="l-ao-dist-row">
+            <image for="{{distSprites}}" style="width:{{$item.w}}px;height:{{$item.h}}px;" src="{{$item.src}}"></image>
+          </div>
+        </div>
+        <div class="l-ao-divider"></div>
+        <div class="l-ao-right">
+          <div class="l-ao-clock-zone">
+            <image for="{{clockSprites}}" style="width:{{$item.w}}px;height:{{$item.h}}px;" src="{{$item.src}}"></image>
+          </div>
+          <div class="l-ao-right-hairline"></div>
+          <div class="l-ao-speed-zone">
+            <image class="spr-kmh" src="{{speedUnitSrc}}"></image>
+            <div class="l-ao-speed-digits">
+              <image for="{{speedSprites}}" style="width:{{$item.w}}px;height:{{$item.h}}px;" src="{{$item.src}}"></image>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div if="{{arrowsOnly && landStatusDotColor}}" class="l-ao-status-dot" style="background-color:{{landStatusDotColor}};"></div>
       <canvas id="ringCanvas" class="l-ring-canvas"></canvas>
       <!-- Transparent tap zones sit above canvas so the ring never steals touches -->
-      <div class="l-tap-map" onclick="cycleZoom"></div>
-      <div class="l-tap-clock" onclick="toggleNorthUp"></div>
-      <div class="l-tap-speed" onclick="toggleArrowsOnly"></div>
+      <div if="{{!arrowsOnly}}" class="l-tap-map" onclick="cycleZoom"></div>
+      <div if="{{!arrowsOnly}}" class="l-tap-clock" onclick="toggleNorthUp"></div>
+      <div if="{{!arrowsOnly}}" class="l-tap-speed" onclick="toggleArrowsOnly"></div>
+      <div if="{{arrowsOnly}}" class="l-tap-ao-left" onclick="cycleZoom"></div>
+      <div if="{{arrowsOnly}}" class="l-tap-ao-clock" onclick="toggleNorthUp"></div>
+      <div if="{{arrowsOnly}}" class="l-tap-ao-speed" onclick="toggleArrowsOnly"></div>
     </stack>
 
     <div if="{{isSleeping}}" class="sleep-curtain" onclick="wakePeek">
@@ -372,6 +426,7 @@ export default {
     this._ringColor = 'gradient'
     this._lastRingPct = -1
     this._lastRingColor = ''
+    this._lastRingTarget = ''
     this._ringTimer = null
     this._pStreet = ''
     this._pSpeedColor = '#ffffff'
@@ -447,6 +502,7 @@ export default {
         this._ringColor = 'gradient'
         this._lastRingPct = -1
         this._lastRingColor = ''
+        this._lastRingTarget = ''
         this.clearRingTimer()
         if (this.landStatusDotColor !== '') this.landStatusDotColor = ''
         this._lastNavStatus = 'Live'
@@ -479,13 +535,16 @@ export default {
         this._isPortrait = !land
         if (!this.isIdle) {
           const enteredLand = land && !this.showLandscape
+          const enteredPortAo = !land && !this.showPortrait && this.arrowsOnly
           if (this.showLandscape !== land) this.showLandscape = land
           if (this.showPortrait !== !land) this.showPortrait = !land
           if (!land) {
             this._lastRingPct = -1
             this._lastRingColor = ''
+            this._lastRingTarget = ''
             this.clearRingTimer()
             this.flushPortraitState()
+            if (enteredPortAo) this.scheduleRingDraw(true)
           } else if (enteredLand) {
             this.scheduleRingDraw(true)
           }
@@ -495,6 +554,7 @@ export default {
       if (msg.type === 'nav' || msg.type === 'vec') {
         if (this.isIdle) this.isIdle = false
         const enteredLand = this._isLandscape && !this.showLandscape
+        const enteredPort = !this._isLandscape && !this.showPortrait
         if (this.showLandscape !== this._isLandscape) this.showLandscape = this._isLandscape
         if (this.showPortrait !== !this._isLandscape) {
           this.showPortrait = !this._isLandscape
@@ -530,10 +590,12 @@ export default {
             this.street = nextStreet
           }
         }
+        let arrowsOnlyChanged = false
         if (msg.arrowsOnly !== undefined) {
           const nextArrowsOnly = (msg.arrowsOnly === true)
           if (nextArrowsOnly !== this.arrowsOnly) {
             this.arrowsOnly = nextArrowsOnly
+            arrowsOnlyChanged = true
             const nextShow = !nextArrowsOnly && this.mapSrc.length > 0
             if (this.showMapImage !== nextShow) this.showMapImage = nextShow
           }
@@ -610,7 +672,10 @@ export default {
           }
         }
         if (this.showLandscape) {
-          if (enteredLand) this.scheduleRingDraw(true)
+          if (enteredLand || arrowsOnlyChanged) this.scheduleRingDraw(true)
+          else this.drawRing(false)
+        } else if (this.showPortrait && this.arrowsOnly) {
+          if (enteredPort || arrowsOnlyChanged) this.scheduleRingDraw(true)
           else this.drawRing(false)
         }
         if (msg.statusText !== undefined) {
@@ -875,12 +940,13 @@ export default {
     }, 0)
   },
   drawRing(force) {
-    if (!this.showLandscape) return
+    const targetId = this.showLandscape ? 'ringCanvas' : ((this.showPortrait && this.arrowsOnly) ? 'portRingCanvas' : '')
+    if (!targetId) return
     const pct = this._ringPct
     const color = this._ringColor
-    if (!force && pct === this._lastRingPct && color === this._lastRingColor) return
+    if (!force && targetId === this._lastRingTarget && pct === this._lastRingPct && color === this._lastRingColor) return
     try {
-      const canvas = this.$element('ringCanvas')
+      const canvas = this.$element(targetId)
       if (!canvas) return
       const ctx = canvas.getContext('2d')
       if (!ctx) return
@@ -906,6 +972,7 @@ export default {
           }
         }
       }
+      this._lastRingTarget = targetId
       this._lastRingPct = pct
       this._lastRingColor = color
     } catch (e) {}
@@ -1433,5 +1500,219 @@ export default {
 .spr-kmh {
   width: 22px;
   height: 48px;
+}
+.p-ring-canvas {
+  margin-left: 0px;
+  margin-top: 0px;
+  width: 192px;
+  height: 490px;
+}
+.p-ao-wrap {
+  margin-left: 0px;
+  margin-top: 72px;
+  width: 192px;
+  height: 394px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding-left: 14px;
+  padding-right: 14px;
+  padding-top: 16px;
+  padding-bottom: 18px;
+}
+.p-ao-hero {
+  width: 164px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.p-ao-arrow-wrap {
+  width: 96px;
+  height: 96px;
+}
+.p-ao-arrow {
+  width: 96px;
+  height: 96px;
+}
+.p-ao-exit-badge {
+  margin-left: 68px;
+  margin-top: 68px;
+  width: 28px;
+  height: 28px;
+  border-radius: 14px;
+  background-color: #14b8a6;
+  align-items: center;
+  justify-content: center;
+}
+.p-ao-exit-txt {
+  color: #09090b;
+  font-size: 14px;
+  font-weight: bold;
+  text-align: center;
+}
+.p-ao-dist {
+  color: #ffffff;
+  font-size: 40px;
+  font-weight: bold;
+  text-align: center;
+  margin-top: 10px;
+}
+.p-ao-street {
+  color: #a1a1aa;
+  font-size: 13px;
+  text-align: center;
+  width: 164px;
+  lines: 2;
+  text-overflow: ellipsis;
+  margin-top: 6px;
+}
+.p-ao-next-pill {
+  height: 26px;
+  padding-left: 8px;
+  padding-right: 10px;
+  border-radius: 13px;
+  background-color: #18181b;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  margin-top: 10px;
+}
+.p-ao-divider {
+  width: 80px;
+  height: 1px;
+  background-color: #27272a;
+}
+.p-ao-telemetry {
+  width: 164px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.p-ao-speed {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+.p-ao-speed-txt {
+  color: #ffffff;
+  font-size: 40px;
+  font-weight: bold;
+}
+.p-ao-status {
+  color: #5eead4;
+  font-size: 12px;
+  text-align: center;
+  margin-top: 4px;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+.l-ao-wrap {
+  margin-left: 0px;
+  margin-top: 0px;
+  width: 192px;
+  height: 490px;
+  background-color: #09090b;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+}
+.l-ao-left {
+  width: 192px;
+  height: 292px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding-top: 24px;
+}
+.l-ao-arrow-wrap {
+  width: 84px;
+  height: 84px;
+}
+.l-ao-arrow {
+  width: 84px;
+  height: 84px;
+}
+.l-ao-exit-badge {
+  margin-left: 0px;
+  margin-top: 60px;
+  width: 24px;
+  height: 24px;
+}
+.l-ao-dist-row {
+  width: 40px;
+  height: 156px;
+  margin-top: 12px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.l-ao-divider {
+  width: 126px;
+  height: 1px;
+  background-color: #27272a;
+}
+.l-ao-right {
+  width: 192px;
+  height: 197px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  padding-bottom: 24px;
+}
+.l-ao-clock-zone {
+  width: 48px;
+  height: 92px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.l-ao-right-hairline {
+  width: 1px;
+  height: 64px;
+  background-color: #27272a;
+  margin-left: 12px;
+  margin-right: 12px;
+}
+.l-ao-speed-zone {
+  width: 76px;
+  height: 92px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+.l-ao-speed-digits {
+  width: 32px;
+  height: 92px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  margin-left: 6px;
+}
+.l-ao-status-dot {
+  margin-left: 146px;
+  margin-top: 46px;
+  width: 10px;
+  height: 10px;
+  border-radius: 5px;
+  border-width: 1px;
+  border-color: #09090b;
+}
+.l-tap-ao-left {
+  margin-left: 0px;
+  margin-top: 0px;
+  width: 192px;
+  height: 292px;
+}
+.l-tap-ao-clock {
+  margin-left: 0px;
+  margin-top: 293px;
+  width: 96px;
+  height: 197px;
+}
+.l-tap-ao-speed {
+  margin-left: 96px;
+  margin-top: 293px;
+  width: 96px;
+  height: 197px;
 }
 </style>
