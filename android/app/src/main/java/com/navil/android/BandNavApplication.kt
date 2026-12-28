@@ -342,10 +342,10 @@ class BandNavApplication : Application() {
                             orientation = preferences.bandOrientation,
                             zoom = preferences.bandMapZoom
                         )
-                        // Skip JPEG render and chunked SPP map upload while sleeping, in arrows-only, or buzzing long.
+                        // Skip JPEG render and chunked SPP map upload while sleeping or in arrows-only mode.
                         sendVector()
                         // The map runs beside this loop so it never holds back arrows and distance.
-                        if (!arrowsOnly && !shouldSleep && vibMode != "long" && mapJob?.isActive != true) {
+                        if (!arrowsOnly && !shouldSleep && mapJob?.isActive != true) {
                             mapJob = launch { sendMap() }
                         }
                         if (serviceRunning) {
