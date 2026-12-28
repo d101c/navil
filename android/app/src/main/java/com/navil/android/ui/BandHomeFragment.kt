@@ -58,6 +58,7 @@ class BandHomeFragment : Fragment() {
         binding.directionalBuzzSwitch.isChecked = app.preferences.directionalVibration
         updateOrientationPills(app.preferences.bandOrientation)
         updateRidingPrefsSummary()
+        updateRpkVersionUi(app.sppClient.isNavilRpkInstalled.value)
         setupListeners()
         observeState()
         renderBandPreview()
@@ -340,6 +341,11 @@ class BandHomeFragment : Fragment() {
                     }.collect { snap ->
                         renderBandState(snap, prefs.deviceName, prefs.macAddress)
                         renderBandPreview()
+                    }
+                }
+                launch {
+                    app.sppClient.isNavilRpkInstalled.collect { installed ->
+                        updateRpkVersionUi(installed)
                     }
                 }
                 launch {
@@ -660,9 +666,56 @@ class BandHomeFragment : Fragment() {
             ble.logExternal(report.details)
             _binding?.let { b ->
                 b.installRpkRow.isEnabled = true
-                b.installRpkText.text = "Install / Update RPK"
+                updateRpkVersionUi(spp.isNavilRpkInstalled.value)
             }
             showStatus(report.details, isError = !report.authenticated)
+        }
+    }
+
+    private fun updateRpkVersionUi(isNavilInstalled: Boolean?) {
+        val b = _binding ?: return
+        val ctx = context ?: return
+        val bundled = app.sppClient.bundledRpkVersion
+        if (bundled == null) {
+            b.rpkVersionText.visibility = View.GONE
+            b.installRpkText.text = "Install / Update RPK"
+            return
+        }
+        val prefs = app.preferences
+        val installedCode = if (isNavilInstalled == false) 0 else prefs.installedRpkVersionCode
+        val installedName = if (isNavilInstalled == false) null else prefs.installedRpkVersionName
+        val teal = ContextCompat.getColor(ctx, R.color.navil_teal)
+        val muted = ContextCompat.getColor(ctx, R.color.navil_muted)
+        val warning = ContextCompat.getColor(ctx, R.color.navil_warning_text)
+
+        b.rpkVersionText.visibility = View.VISIBLE
+        when {
+            isNavilInstalled == false -> {
+                b.rpkVersionText.text = "RPK v${bundled.versionName} not installed"
+                b.rpkVersionText.setTextColor(warning)
+                b.installRpkText.text = "Install RPK v${bundled.versionName}"
+            }
+            installedCode > 0 && bundled.versionCode > installedCode -> {
+                val from = installedName ?: "code $installedCode"
+                b.rpkVersionText.text = "Installed v$from · Update to v${bundled.versionName}"
+                b.rpkVersionText.setTextColor(warning)
+                b.installRpkText.text = "Update RPK to v${bundled.versionName}"
+            }
+            isNavilInstalled == true && installedCode == 0 -> {
+                b.rpkVersionText.text = "Installed (unknown) · Update to v${bundled.versionName}"
+                b.rpkVersionText.setTextColor(warning)
+                b.installRpkText.text = "Update RPK to v${bundled.versionName}"
+            }
+            installedCode >= bundled.versionCode -> {
+                b.rpkVersionText.text = "RPK v${bundled.versionName} · Up to date"
+                b.rpkVersionText.setTextColor(teal)
+                b.installRpkText.text = "Install / Update RPK"
+            }
+            else -> {
+                b.rpkVersionText.text = "Bundled RPK v${bundled.versionName}"
+                b.rpkVersionText.setTextColor(muted)
+                b.installRpkText.text = "Install / Update RPK"
+            }
         }
     }
 

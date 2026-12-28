@@ -91,6 +91,17 @@ class BandPreferences(context: Context) {
         get() = prefs.getBoolean(KEY_CALL_SYNC_ENABLED, true)
         set(value) = prefs.edit().putBoolean(KEY_CALL_SYNC_ENABLED, value).apply()
 
+    var installedRpkVersionCode: Int
+        get() = prefs.getInt(KEY_INSTALLED_RPK_VERSION_CODE, 0)
+        set(value) = prefs.edit().putInt(KEY_INSTALLED_RPK_VERSION_CODE, value).apply()
+
+    var installedRpkVersionName: String?
+        get() = prefs.getString(KEY_INSTALLED_RPK_VERSION_NAME, null)?.takeIf { it.isNotBlank() }
+        set(value) {
+            if (value.isNullOrBlank()) prefs.edit().remove(KEY_INSTALLED_RPK_VERSION_NAME).apply()
+            else prefs.edit().putString(KEY_INSTALLED_RPK_VERSION_NAME, value).apply()
+        }
+
     fun applyAppTheme() {
         AppCompatDelegate.setDefaultNightMode(
             if (darkMode) AppCompatDelegate.MODE_NIGHT_YES else AppCompatDelegate.MODE_NIGHT_NO
@@ -127,5 +138,7 @@ class BandPreferences(context: Context) {
         private const val KEY_VIBRATE_LONG_M = "vibrate_long_meters"
         private const val KEY_DIRECTIONAL_VIBRATION = "directional_vibration"
         private const val KEY_CALL_SYNC_ENABLED = "call_sync_enabled"
+        private const val KEY_INSTALLED_RPK_VERSION_CODE = "installed_rpk_version_code"
+        private const val KEY_INSTALLED_RPK_VERSION_NAME = "installed_rpk_version_name"
     }
 }
