@@ -10,6 +10,7 @@
       <div class="idle-pill">
         <text class="idle-status">{{status}}</text>
       </div>
+      <text if="{{statusBadge}}" class="idle-badge" style="color:{{statusBadgeColor}};">{{statusBadge}}</text>
     </div>
 
     <!-- Vela FW 2.3.98 <stack>: position direct children with margin-left/top and hex colors only -->
@@ -20,12 +21,38 @@
       <div class="p-clock-pill" onclick="toggleNorthUp">
         <text class="clock">{{clock}}</text>
       </div>
+      <div class="p-menu-pill" onclick="toggleActions">
+        <text class="p-menu-text">{{showActions ? '×' : '•••'}}</text>
+      </div>
+      <div if="{{statusBadge}}" class="p-badge-pill">
+        <text class="p-badge-text" style="color:{{statusBadgeColor}};">{{statusBadge}}</text>
+      </div>
+      <div if="{{showNextTurn && !showActions}}" class="p-next-pill">
+        <image class="next-arrow" src="{{nextArrowSrc}}"></image>
+        <text if="{{nextDistance}}" class="next-dist">{{nextDistance}}</text>
+      </div>
+      <div if="{{showActions}}" class="p-action-bar">
+        <div class="act-btn {{ttsMuted ? 'act-btn-warn' : ''}}" onclick="toggleTtsMute">
+          <text class="act-txt {{ttsMuted ? 'act-txt-dark' : ''}}">{{ttsMuted ? 'Muted' : 'Mute'}}</text>
+        </div>
+        <div class="act-btn" onclick="skipWaypoint">
+          <text class="act-txt">Skip</text>
+        </div>
+        <div class="act-btn act-btn-stop" onclick="stopNav">
+          <text class="act-txt">Stop</text>
+        </div>
+      </div>
       <div class="p-bottom-card">
         <div if="{{showProgress}}" class="progress-track">
           <div class="progress-fill" style="width:{{progressWidth}}px;background-color:{{progressColor}};"></div>
         </div>
         <div class="turn-row">
-          <image class="arrow-img" src="{{arrowSrc}}"></image>
+          <stack class="arrow-wrap">
+            <image class="arrow-img" src="{{arrowSrc}}"></image>
+            <div if="{{roundaboutExit > 0}}" class="exit-badge">
+              <text class="exit-txt">{{roundaboutExit}}</text>
+            </div>
+          </stack>
           <text class="distance">{{distance}}</text>
         </div>
         <text if="{{street}}" class="street">{{street}}</text>
@@ -61,6 +88,12 @@
     <div if="{{isSleeping}}" class="sleep-curtain" onclick="wakePeek">
       <text class="sleep-hint">Tap to wake</text>
     </div>
+
+    <div if="{{showCall}}" class="call-overlay" onclick="dismissCall">
+      <text class="call-app">{{callApp}}</text>
+      <text class="call-caller">{{callCaller}}</text>
+      <text class="call-hint">Tap to dismiss</text>
+    </div>
   </stack>
 </template>
 
@@ -77,7 +110,14 @@ const ARROWS = {
   SLIGHT_LEFT: '/common/arrows/slight_left.png',
   SLIGHT_RIGHT: '/common/arrows/slight_right.png',
   U_TURN: '/common/arrows/uturn.png',
-  ARRIVE: '/common/arrows/arrive.png'
+  ARRIVE: '/common/arrows/arrive.png',
+  SHARP_LEFT: '/common/arrows/sharp_left.png',
+  SHARP_RIGHT: '/common/arrows/sharp_right.png',
+  KEEP_LEFT: '/common/arrows/keep_left.png',
+  KEEP_RIGHT: '/common/arrows/keep_right.png',
+  FORK_LEFT: '/common/arrows/fork_left.png',
+  FORK_RIGHT: '/common/arrows/fork_right.png',
+  ROUNDABOUT: '/common/arrows/roundabout.png'
 }
 
 const LAND_ARROWS = {
@@ -87,7 +127,14 @@ const LAND_ARROWS = {
   SLIGHT_LEFT: '/common/arrows_land/slight_left.png',
   SLIGHT_RIGHT: '/common/arrows_land/slight_right.png',
   U_TURN: '/common/arrows_land/uturn.png',
-  ARRIVE: '/common/arrows_land/arrive.png'
+  ARRIVE: '/common/arrows_land/arrive.png',
+  SHARP_LEFT: '/common/arrows_land/sharp_left.png',
+  SHARP_RIGHT: '/common/arrows_land/sharp_right.png',
+  KEEP_LEFT: '/common/arrows_land/keep_left.png',
+  KEEP_RIGHT: '/common/arrows_land/keep_right.png',
+  FORK_LEFT: '/common/arrows_land/fork_left.png',
+  FORK_RIGHT: '/common/arrows_land/fork_right.png',
+  ROUNDABOUT: '/common/arrows_land/roundabout.png'
 }
 
 const D_H = { '0': 26, '1': 26, '2': 26, '3': 26, '4': 26, '5': 26, '6': 26, '7': 26, '8': 26, '9': 26, colon: 16, dash: 16, dot: 14, k: 26, m: 39 }
@@ -146,6 +193,19 @@ export default {
     street: '',
     arrowSrc: ARROWS.STRAIGHT,
     landArrowSrc: LAND_ARROWS.STRAIGHT,
+    roundaboutExit: 0,
+    nextArrowSrc: '',
+    nextDistance: '',
+    showNextTurn: false,
+    showCall: false,
+    callCaller: '',
+    callApp: '',
+    showActions: false,
+    ttsMuted: false,
+    phoneBat: -1,
+    gpsOk: null,
+    statusBadge: '',
+    statusBadgeColor: '#a1a1aa',
     status: 'Standby',
     lastNavStatus: 'Live',
     statusColor: '#5eead4',
@@ -175,6 +235,7 @@ export default {
   },
   onInit() {
     this.peekTimer = null
+    this.callTimer = null
     this.keepOnState = null
     this.updateClock()
     setInterval(() => this.updateClock(), 15000)
@@ -191,6 +252,23 @@ export default {
       }
       if (!msg) return
 
+      if (msg.type === 'call') {
+        if (msg.state === 'ringing') {
+          this.clearCallTimer()
+          this.callCaller = (typeof msg.caller === 'string' && msg.caller.length > 0) ? msg.caller : 'Incoming Call'
+          this.callApp = (typeof msg.app === 'string' && msg.app.length > 0) ? msg.app : 'Phone'
+          this.showCall = true
+          if (this.appShown) this.setScreenKeepOn(true)
+          this.playVibration('double')
+          this.callTimer = setTimeout(() => {
+            this.dismissCall()
+          }, 25000)
+        } else if (msg.state === 'end') {
+          this.dismissCall()
+        }
+        return
+      }
+
       if (msg.type === 'idle') {
         this.clearPeekTimer()
         this.serverSleep = false
@@ -200,6 +278,12 @@ export default {
         this.showPortrait = false
         this.showLandscape = false
         this.showProgress = false
+        this.showActions = false
+        this.ttsMuted = false
+        this.roundaboutExit = 0
+        this.showNextTurn = false
+        this.nextArrowSrc = ''
+        this.nextDistance = ''
         if (this.offRoute) {
           this.offRoute = false
           this.statusColor = '#5eead4'
@@ -213,6 +297,7 @@ export default {
         this.mapSrc = ''
         this.rxId = -1
         this.status = 'Standby'
+        this.updateStatusBadge(msg)
         if (old) {
           try { file.delete({ uri: old }) } catch (e) {}
         }
@@ -266,6 +351,25 @@ export default {
           this.arrowSrc = ARROWS[msg.maneuver]
           this.landArrowSrc = LAND_ARROWS[msg.maneuver]
         }
+        const nextExit = (typeof msg.roundaboutExit === 'number' && isFinite(msg.roundaboutExit) && msg.roundaboutExit > 0) ? Math.floor(msg.roundaboutExit) : 0
+        if (this.roundaboutExit !== nextExit) {
+          this.roundaboutExit = nextExit
+        }
+        const nextArrow = (typeof msg.nextManeuver === 'string' && ARROWS[msg.nextManeuver]) ? ARROWS[msg.nextManeuver] : ''
+        const nextDist = (typeof msg.nextDistance === 'string') ? msg.nextDistance : ''
+        if (nextArrow) {
+          if (this.nextArrowSrc !== nextArrow) this.nextArrowSrc = nextArrow
+          if (this.nextDistance !== nextDist) this.nextDistance = nextDist
+          if (!this.showNextTurn) this.showNextTurn = true
+        } else if (this.showNextTurn) {
+          this.showNextTurn = false
+          this.nextArrowSrc = ''
+          this.nextDistance = ''
+        }
+        if (typeof msg.ttsMuted === 'boolean' && this.ttsMuted !== msg.ttsMuted) {
+          this.ttsMuted = msg.ttsMuted
+        }
+        this.updateStatusBadge(msg)
         const nextOffRoute = (msg.offRoute === true)
         if (this.offRoute !== nextOffRoute) {
           this.offRoute = nextOffRoute
@@ -388,6 +492,49 @@ export default {
   toggleArrowsOnly() {
     this.sendCommand('toggle_arrows_only')
   },
+  toggleActions() {
+    this.showActions = !this.showActions
+  },
+  toggleTtsMute() {
+    this.sendCommand('toggle_tts_mute')
+  },
+  skipWaypoint() {
+    this.sendCommand('skip_waypoint')
+    this.showActions = false
+  },
+  stopNav() {
+    this.sendCommand('stop_nav')
+    this.showActions = false
+  },
+  dismissCall() {
+    this.clearCallTimer()
+    this.showCall = false
+    if (this.serverSleep && !this.isIdle && Date.now() >= this.peekUntil) {
+      this.setScreenKeepOn(false)
+    }
+  },
+  clearCallTimer() {
+    if (this.callTimer) {
+      clearTimeout(this.callTimer)
+      this.callTimer = null
+    }
+  },
+  updateStatusBadge(msg) {
+    if (typeof msg.phoneBat === 'number' && isFinite(msg.phoneBat)) {
+      this.phoneBat = msg.phoneBat < 0 ? -1 : Math.min(100, Math.round(msg.phoneBat))
+    }
+    if (typeof msg.gpsOk === 'boolean') {
+      this.gpsOk = msg.gpsOk
+    }
+    const parts = []
+    if (this.phoneBat >= 0) parts.push(`${this.phoneBat}%`)
+    if (this.gpsOk === true) parts.push('GPS')
+    else if (this.gpsOk === false) parts.push('No GPS')
+    const nextBadge = parts.join(' · ')
+    const nextColor = this.gpsOk === false ? '#fbbf24' : '#a1a1aa'
+    if (this.statusBadge !== nextBadge) this.statusBadge = nextBadge
+    if (this.statusBadgeColor !== nextColor) this.statusBadgeColor = nextColor
+  },
   wakePeek() {
     this.clearPeekTimer()
     this.isSleeping = false
@@ -419,6 +566,7 @@ export default {
   },
   onDestroy() {
     this.clearPeekTimer()
+    this.clearCallTimer()
     this.setScreenKeepOn(false, true)
     this.purgeMapFiles()
   },
@@ -520,6 +668,11 @@ export default {
   font-size: 12px;
   text-align: center;
 }
+.idle-badge {
+  font-size: 11px;
+  text-align: center;
+  margin-top: 10px;
+}
 .portrait-wrap {
   width: 192px;
   height: 490px;
@@ -541,6 +694,97 @@ export default {
   background-color: #09090bd8;
   align-items: center;
   justify-content: center;
+}
+.p-menu-pill {
+  margin-left: 150px;
+  margin-top: 16px;
+  width: 32px;
+  height: 28px;
+  border-radius: 14px;
+  background-color: #18181b;
+  align-items: center;
+  justify-content: center;
+}
+.p-menu-text {
+  color: #e4e4e7;
+  font-size: 11px;
+  font-weight: bold;
+  text-align: center;
+}
+.p-badge-pill {
+  margin-left: 44px;
+  margin-top: 48px;
+  width: 104px;
+  height: 20px;
+  border-radius: 10px;
+  background-color: #18181b;
+  align-items: center;
+  justify-content: center;
+}
+.p-badge-text {
+  font-size: 10px;
+  text-align: center;
+  lines: 1;
+}
+.p-next-pill {
+  margin-left: 12px;
+  margin-top: 286px;
+  height: 26px;
+  padding-left: 8px;
+  padding-right: 10px;
+  border-radius: 13px;
+  background-color: #18181b;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+.next-arrow {
+  width: 16px;
+  height: 16px;
+}
+.next-dist {
+  color: #e4e4e7;
+  font-size: 11px;
+  font-weight: bold;
+  margin-left: 4px;
+}
+.p-action-bar {
+  margin-left: 8px;
+  margin-top: 268px;
+  width: 176px;
+  height: 44px;
+  border-radius: 22px;
+  background-color: #18181b;
+  border-width: 1px;
+  border-color: #3f3f46;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-around;
+  padding-left: 4px;
+  padding-right: 4px;
+}
+.act-btn {
+  width: 52px;
+  height: 32px;
+  border-radius: 16px;
+  background-color: #27272a;
+  align-items: center;
+  justify-content: center;
+}
+.act-btn-warn {
+  background-color: #fbbf24;
+}
+.act-btn-stop {
+  background-color: #dc2626;
+}
+.act-txt {
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: bold;
+  text-align: center;
+}
+.act-txt-dark {
+  color: #09090b;
 }
 .clock {
   color: #e4e4e7;
@@ -589,10 +833,30 @@ export default {
   align-items: center;
   justify-content: center;
 }
-.arrow-img {
+.arrow-wrap {
   width: 52px;
   height: 52px;
   margin-right: 4px;
+}
+.arrow-img {
+  width: 52px;
+  height: 52px;
+}
+.exit-badge {
+  margin-left: 34px;
+  margin-top: 0px;
+  width: 18px;
+  height: 18px;
+  border-radius: 9px;
+  background-color: #14b8a6;
+  align-items: center;
+  justify-content: center;
+}
+.exit-txt {
+  color: #09090b;
+  font-size: 11px;
+  font-weight: bold;
+  text-align: center;
 }
 .speed-row {
   flex-direction: row;
@@ -641,6 +905,44 @@ export default {
   color: #3f3f46;
   font-size: 12px;
   text-align: center;
+}
+.call-overlay {
+  margin-left: 8px;
+  margin-top: 16px;
+  width: 176px;
+  height: 112px;
+  border-radius: 24px;
+  background-color: #18181b;
+  border-width: 2px;
+  border-color: #14b8a6;
+  padding-top: 14px;
+  padding-bottom: 14px;
+  padding-left: 12px;
+  padding-right: 12px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.call-app {
+  color: #5eead4;
+  font-size: 11px;
+  font-weight: bold;
+  text-align: center;
+}
+.call-caller {
+  color: #ffffff;
+  font-size: 18px;
+  font-weight: bold;
+  text-align: center;
+  margin-top: 6px;
+  lines: 2;
+  text-overflow: ellipsis;
+}
+.call-hint {
+  color: #a1a1aa;
+  font-size: 10px;
+  text-align: center;
+  margin-top: 8px;
 }
 .landscape-wrap {
   width: 192px;
