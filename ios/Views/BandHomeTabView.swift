@@ -7,7 +7,7 @@ struct BandHomeTabView: View {
 
     @AppStorage(NavilPalette.darkModeKey) private var appDarkMode: Bool = false
     @AppStorage("hud_without_route") private var hudWithoutRoute: Bool = false
-    @AppStorage("auto_screen_off") private var autoScreenOff: Bool = true
+    @AppStorage("auto_screen_off") private var autoScreenOff: Bool = false
     @AppStorage(VoiceGuidanceService.enabledKey) private var voiceGuidanceEnabled: Bool = false
     @AppStorage("arrows_only") private var arrowsOnly: Bool = false
     @AppStorage("directional_vibration") private var directionalVibration: Bool = true
