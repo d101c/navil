@@ -179,37 +179,59 @@ const RING_HALF_STRAIGHT = RING_STRAIGHT / 2
 const RING_ARC = Math.PI * RING_R
 const RING_PERIMETER = 2 * RING_STRAIGHT + 2 * RING_ARC
 
-// Trace stadium perimeter starting at landscape top-center (189, 245) clockwise for fraction p in [0, 1].
-function traceRingArc(ctx, p) {
-  let rem = Math.min(1, Math.max(0, p)) * RING_PERIMETER
-  if (rem <= 0) return
+const RING_MILESTONES = [
+  { start: 0.0, end: 0.25, color: '#2dd4bf' },
+  { start: 0.25, end: 0.5, color: '#38bdf8' },
+  { start: 0.5, end: 0.75, color: '#fbbf24' },
+  { start: 0.75, end: 1.0, color: '#34d399' }
+]
+const RING_S1 = RING_HALF_STRAIGHT
+const RING_S2 = RING_S1 + RING_ARC
+const RING_S3 = RING_S2 + RING_STRAIGHT
+const RING_S4 = RING_S3 + RING_ARC
+
+// Trace stadium perimeter starting at landscape top-center (189, 245) clockwise for fraction [p0, p1] in [0, 1].
+function traceRingArc(ctx, p0, p1) {
+  const d0 = Math.min(1, Math.max(0, p0)) * RING_PERIMETER
+  const d1 = Math.min(1, Math.max(0, p1)) * RING_PERIMETER
+  if (d1 <= d0) return
+  let started = false
   ctx.beginPath()
-  ctx.moveTo(RING_X_RIGHT, RING_Y_TOP + RING_HALF_STRAIGHT)
-  // 1. Top-right straight (landscape top edge, center -> right)
-  const s1 = Math.min(rem, RING_HALF_STRAIGHT)
-  ctx.lineTo(RING_X_RIGHT, RING_Y_TOP + RING_HALF_STRAIGHT + s1)
-  rem -= s1
-  if (rem <= 0) return
-  // 2. Right semicircle (clockwise: 0 -> pi)
-  const s2 = Math.min(rem, RING_ARC)
-  const a2 = s2 / RING_R
-  ctx.arc(RING_CX, RING_Y_BOT, RING_R, 0, a2, false)
-  rem -= s2
-  if (rem <= 0) return
-  // 3. Bottom straight (landscape bottom edge, right -> left)
-  const s3 = Math.min(rem, RING_STRAIGHT)
-  ctx.lineTo(RING_X_LEFT, RING_Y_BOT - s3)
-  rem -= s3
-  if (rem <= 0) return
-  // 4. Left semicircle (clockwise: pi -> 2*pi)
-  const s4 = Math.min(rem, RING_ARC)
-  const a4 = s4 / RING_R
-  ctx.arc(RING_CX, RING_Y_TOP, RING_R, Math.PI, Math.PI + a4, false)
-  rem -= s4
-  if (rem <= 0) return
-  // 5. Top-left straight (landscape top edge, left -> center)
-  const s5 = Math.min(rem, RING_HALF_STRAIGHT)
-  ctx.lineTo(RING_X_RIGHT, RING_Y_TOP + s5)
+  // 1. Top-right straight: [0, RING_S1]
+  if (d1 > 0 && d0 < RING_S1) {
+    const a = Math.max(d0, 0)
+    const b = Math.min(d1, RING_S1)
+    if (!started) { ctx.moveTo(RING_X_RIGHT, RING_Y_TOP + RING_HALF_STRAIGHT + a); started = true }
+    ctx.lineTo(RING_X_RIGHT, RING_Y_TOP + RING_HALF_STRAIGHT + b)
+  }
+  // 2. Right semicircle: [RING_S1, RING_S2]
+  if (d1 > RING_S1 && d0 < RING_S2) {
+    const a0 = (Math.max(d0, RING_S1) - RING_S1) / RING_R
+    const a1 = (Math.min(d1, RING_S2) - RING_S1) / RING_R
+    if (!started) { ctx.moveTo(RING_CX + RING_R * Math.cos(a0), RING_Y_BOT + RING_R * Math.sin(a0)); started = true }
+    ctx.arc(RING_CX, RING_Y_BOT, RING_R, a0, a1, false)
+  }
+  // 3. Bottom straight: [RING_S2, RING_S3]
+  if (d1 > RING_S2 && d0 < RING_S3) {
+    const a = Math.max(d0, RING_S2) - RING_S2
+    const b = Math.min(d1, RING_S3) - RING_S2
+    if (!started) { ctx.moveTo(RING_X_LEFT, RING_Y_BOT - a); started = true }
+    ctx.lineTo(RING_X_LEFT, RING_Y_BOT - b)
+  }
+  // 4. Left semicircle: [RING_S3, RING_S4]
+  if (d1 > RING_S3 && d0 < RING_S4) {
+    const a0 = Math.PI + (Math.max(d0, RING_S3) - RING_S3) / RING_R
+    const a1 = Math.PI + (Math.min(d1, RING_S4) - RING_S3) / RING_R
+    if (!started) { ctx.moveTo(RING_CX + RING_R * Math.cos(a0), RING_Y_TOP + RING_R * Math.sin(a0)); started = true }
+    ctx.arc(RING_CX, RING_Y_TOP, RING_R, a0, a1, false)
+  }
+  // 5. Top-left straight: [RING_S4, RING_PERIMETER]
+  if (d1 > RING_S4 && d0 < RING_PERIMETER) {
+    const a = Math.max(d0, RING_S4) - RING_S4
+    const b = Math.min(d1, RING_PERIMETER) - RING_S4
+    if (!started) { ctx.moveTo(RING_X_RIGHT, RING_Y_TOP + a); started = true }
+    ctx.lineTo(RING_X_RIGHT, RING_Y_TOP + b)
+  }
 }
 
 function resolveLandExitSprite(exitNum) {
@@ -345,7 +367,7 @@ export default {
     this._offRoute = false
     this._isOverspeed = false
     this._ringPct = 0
-    this._ringColor = '#2dd4bf'
+    this._ringColor = 'gradient'
     this._lastRingPct = -1
     this._lastRingColor = ''
     this._ringTimer = null
@@ -420,7 +442,7 @@ export default {
         }
         this._isOverspeed = false
         this._ringPct = 0
-        this._ringColor = '#2dd4bf'
+        this._ringColor = 'gradient'
         this._lastRingPct = -1
         this._lastRingColor = ''
         this.clearRingTimer()
@@ -576,7 +598,7 @@ export default {
             }
           }
         }
-        this._ringColor = this._offRoute ? '#f59e0b' : (this._isOverspeed ? '#f87171' : '#2dd4bf')
+        this._ringColor = this._offRoute ? 'offroute' : (this._isOverspeed ? 'overspeed' : 'gradient')
         this.updateLandStatusDot()
         if (msg.progress !== undefined) {
           if (typeof msg.progress === 'number' && isFinite(msg.progress) && msg.progress >= 0) {
@@ -862,12 +884,23 @@ export default {
       ctx.lineWidth = 5
       ctx.lineCap = 'round'
       ctx.strokeStyle = '#27272a'
-      traceRingArc(ctx, 1)
+      traceRingArc(ctx, 0, 1)
       ctx.stroke()
       if (pct > 0) {
-        ctx.strokeStyle = color
-        traceRingArc(ctx, pct / 100)
-        ctx.stroke()
+        const p = pct / 100
+        if (color === 'offroute' || color === 'overspeed') {
+          ctx.strokeStyle = (color === 'offroute') ? '#f59e0b' : '#f87171'
+          traceRingArc(ctx, 0, p)
+          ctx.stroke()
+        } else {
+          for (let i = 0; i < RING_MILESTONES.length; i++) {
+            const seg = RING_MILESTONES[i]
+            if (p <= seg.start) break
+            ctx.strokeStyle = seg.color
+            traceRingArc(ctx, seg.start, Math.min(p, seg.end))
+            ctx.stroke()
+          }
+        }
       }
       this._lastRingPct = pct
       this._lastRingColor = color
