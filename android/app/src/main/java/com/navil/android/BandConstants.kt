@@ -22,6 +22,7 @@ object BandConstants {
     // Every 360 bytes of JPEG add one chunk to the upload.
     const val MAP_MAX_BYTES = 2_000
     const val MAP_REFRESH_HEADING_DEGREES = 10f
+    const val MAP_MIN_INTERVAL_MS = 1_000L
     const val MAP_REFRESH_INTERVAL_MS = 5_000L
 
     const val STREAM_INTERVAL_MS = 800L
