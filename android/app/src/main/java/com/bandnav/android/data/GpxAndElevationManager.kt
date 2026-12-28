@@ -430,6 +430,7 @@ object GpxAndElevationManager {
      * Reverses the traversed prefix of [original] up to [currentClosestIdx] for Heading Back guidance.
      */
     fun buildHeadingBackRoute(original: GpxTrack, currentClosestIdx: Int): GpxTrack {
+        if (original.geometry.size < 2) return original.copy(isHeadingBack = true)
         val sliceEnd = currentClosestIdx.coerceIn(1, original.geometry.lastIndex)
         val revGeom = original.geometry.subList(0, sliceEnd + 1).reversed()
         val cum = computeCumulativeMeters(revGeom)
@@ -558,18 +559,19 @@ object GpxAndElevationManager {
      * Finds the next waypoint ahead of [closestIdx] with remaining distance and climb.
      */
     fun computeNextWaypoint(track: GpxTrack, closestIdx: Int): NextWaypointInfo? {
-        if (track.waypoints.isEmpty()) return null
+        if (track.waypoints.isEmpty() || track.geometry.isEmpty()) return null
+        val startIdx = closestIdx.coerceIn(0, track.geometry.lastIndex)
         val cum = track.cumulativeMeters
         val eles = track.elevations
-        val curDist = cum.getOrElse(closestIdx) { 0.0 }
+        val curDist = cum.getOrElse(startIdx) { 0.0 }
 
-        val wp = track.waypoints.firstOrNull { it.shapeIndex > closestIdx + 2 } ?: return null
+        val wp = track.waypoints.firstOrNull { it.shapeIndex > startIdx + 2 } ?: return null
         val wpDist = (cum.getOrElse(wp.shapeIndex) { curDist } - curDist).coerceAtLeast(0.0)
 
         var climbToWp = 0.0
-        if (eles.size == track.geometry.size && wp.shapeIndex > closestIdx) {
-            var ref = eles[closestIdx]
-            for (i in (closestIdx + 1)..wp.shapeIndex.coerceAtMost(eles.lastIndex)) {
+        if (eles.size == track.geometry.size && wp.shapeIndex > startIdx) {
+            var ref = eles[startIdx]
+            for (i in (startIdx + 1)..wp.shapeIndex.coerceAtMost(eles.lastIndex)) {
                 val diff = eles[i] - ref
                 if (diff >= ELE_HYSTERESIS_M) {
                     climbToWp += diff

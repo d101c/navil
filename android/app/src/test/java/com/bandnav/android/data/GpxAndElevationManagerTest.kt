@@ -253,4 +253,37 @@ class GpxAndElevationManagerTest {
         )!!
         assertTrue(track.steps.any { it.maneuver == TurnManeuver.TURN_LEFT })
     }
+
+    @Test
+    fun boundsGuards_handleOutOfRangeAndShortTracks() {
+        val track = GpxAndElevationManager.parseGpx(
+            ByteArrayInputStream(sampleGpx.toByteArray()),
+            fallbackName = "sample.gpx"
+        )!!
+        val negativeIdxWp = GpxAndElevationManager.computeNextWaypoint(track, closestIdx = -5)
+        assertNotNull(negativeIdxWp)
+        assertEquals("Summit Camp", negativeIdxWp!!.name)
+        assertNull(GpxAndElevationManager.computeNextWaypoint(track, closestIdx = 99))
+
+        val emptyTrack = GpxTrack(
+            name = "Empty",
+            geometry = emptyList(),
+            cumulativeMeters = DoubleArray(0),
+            totalDistanceMeters = 0.0,
+            totalDurationSeconds = 0.0
+        )
+        assertNull(GpxAndElevationManager.computeNextWaypoint(emptyTrack, 0))
+        assertTrue(GpxAndElevationManager.buildHeadingBackRoute(emptyTrack, 0).isHeadingBack)
+
+        val singleTrack = GpxTrack(
+            name = "Single",
+            geometry = listOf(GeoCoord(-6.9, 107.6)),
+            cumulativeMeters = doubleArrayOf(0.0),
+            totalDistanceMeters = 0.0,
+            totalDurationSeconds = 0.0
+        )
+        val singleBack = GpxAndElevationManager.buildHeadingBackRoute(singleTrack, 0)
+        assertTrue(singleBack.isHeadingBack)
+        assertEquals(1, singleBack.geometry.size)
+    }
 }
