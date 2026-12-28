@@ -81,6 +81,7 @@ enum OsrmRouter {
         let location: [Double]
         let type: String
         let modifier: String?
+        let exit: Int?
     }
 
     static func route(
@@ -144,7 +145,8 @@ enum OsrmRouter {
                 maneuver: turn(type: step.maneuver.type, modifier: step.maneuver.modifier),
                 distance: step.distance,
                 streetName: step.name.flatMap { $0.isEmpty ? nil : $0 } ?? destinationName,
-                endCoordinate: coord
+                endCoordinate: coord,
+                roundaboutExit: step.maneuver.exit ?? 0
             )
         }
 
@@ -157,11 +159,23 @@ enum OsrmRouter {
     }
 
     static func turn(type: String, modifier: String?) -> TurnManeuver {
-        if type.lowercased() == "arrive" { return .arrive }
+        let type = type.lowercased()
         let modifier = modifier?.lowercased() ?? ""
+        if type == "arrive" { return .arrive }
+        if type.contains("roundabout") || type.contains("rotary") { return .roundabout }
         if modifier.contains("uturn") { return .uTurn }
+        if type == "fork" {
+            if modifier.contains("left") { return .forkLeft }
+            if modifier.contains("right") { return .forkRight }
+        }
+        if modifier.contains("sharp left") { return .sharpLeft }
+        if modifier.contains("sharp right") { return .sharpRight }
         if modifier.contains("slight left") { return .slightLeft }
         if modifier.contains("slight right") { return .slightRight }
+        if type == "merge" || type == "off ramp" || type == "on ramp" || modifier.contains("keep") {
+            if modifier.contains("left") { return .keepLeft }
+            if modifier.contains("right") { return .keepRight }
+        }
         if modifier.contains("left") { return .turnLeft }
         if modifier.contains("right") { return .turnRight }
         return .straight

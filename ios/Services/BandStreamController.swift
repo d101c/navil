@@ -21,6 +21,7 @@ final class BandStreamController {
     private var lastMapHeading: CLLocationDirection = 0
     private var lastMapManeuver: String = ""
     private var lastMapRouteId: ObjectIdentifier?
+    private var lastRecordedLocation: CLLocation?
 
     init(
         navEngine: NavigationEngine,
@@ -30,6 +31,42 @@ final class BandStreamController {
         self.navEngine = navEngine
         self.bleManager = bleManager
         self.voiceService = voiceService ?? VoiceGuidanceService()
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        self.bleManager.onBandCommand = { [weak self] action in
+            self?.handleBandCommand(action)
+        }
+    }
+
+    private var phoneBatteryPercent: Int {
+        let level = UIDevice.current.batteryLevel
+        guard level >= 0 && level <= 1 else { return -1 }
+        return Int((level * 100.0).rounded())
+    }
+
+    private func handleBandCommand(_ action: String) {
+        switch action {
+        case "cycle_zoom":
+            let current = UserDefaults.standard.object(forKey: "band_map_zoom") as? Int ?? NavilConstants.bandMapZoomDefault
+            let next = current >= 18 ? 16 : current + 1
+            UserDefaults.standard.set(next, forKey: "band_map_zoom")
+            resetMapCache()
+        case "toggle_north_up":
+            navEngine.setNorthUpLocked(!navEngine.northUpLocked)
+            resetMapCache()
+        case "toggle_arrows_only":
+            let next = !UserDefaults.standard.bool(forKey: "arrows_only")
+            UserDefaults.standard.set(next, forKey: "arrows_only")
+        case "stop_nav":
+            navEngine.stopNavigation()
+        case "toggle_tts_mute":
+            let muted = !navEngine.ttsMuted
+            navEngine.ttsMuted = muted
+            if muted { voiceService.stop() }
+        case "skip_waypoint":
+            Task { await navEngine.skipNextWaypoint() }
+        default:
+            break
+        }
     }
 
     private var orientation: String {
@@ -57,6 +94,13 @@ final class BandStreamController {
     }
 
     private func tick() async {
+        if navEngine.isRecordingTrip,
+           let loc = navEngine.userLocation,
+           loc !== lastRecordedLocation {
+            lastRecordedLocation = loc
+            TripRecorder.shared.onLocation(loc)
+        }
+
         guard !bleManager.isInstallingRpk else { return }
 
         let freeRide = UserDefaults.standard.bool(forKey: "hud_without_route")
@@ -77,7 +121,10 @@ final class BandStreamController {
                 street: "Free ride",
                 maneuver: "STRAIGHT",
                 vibrate: false,
-                orientation: orientation
+                orientation: orientation,
+                phoneBat: phoneBatteryPercent,
+                gpsOk: navEngine.gpsOk,
+                ttsMuted: navEngine.ttsMuted
             )
         } else {
             enterStandby()
@@ -108,7 +155,7 @@ final class BandStreamController {
         }
         wasSleeping = shouldSleep
 
-        if voiceService.isEnabled {
+        if voiceService.isEnabled && !navEngine.ttsMuted {
             if navEngine.isOffRoute {
                 if voicePolicy.shouldSpeakOffRoute(now: Date()) {
                     voiceService.speak("Off route, recalculating")
@@ -136,6 +183,10 @@ final class BandStreamController {
         let displaySpeed = imperial ? Int((Double(navEngine.speedKmh) * 0.621371).rounded()) : navEngine.speedKmh
         let unitLabel = imperial ? "mph" : "km/h"
         let displayDistance = imperial ? Self.formatImperialDistance(step.distanceMeters) : step.formattedDistance
+        let nextManeuver = navEngine.nextStep?.maneuver.velaKey ?? ""
+        let nextDistance = navEngine.nextStep.map {
+            imperial ? Self.formatImperialDistance($0.distanceMeters) : $0.formattedDistance
+        } ?? ""
 
         // Send HUD vector first; skip JPEG rendering and BLE chunk upload completely while sleeping, arrows-only, or buzzing long.
         bleManager.sendNavVector(
@@ -152,7 +203,13 @@ final class BandStreamController {
             offRoute: navEngine.isOffRoute,
             unit: unitLabel,
             overspeed: isOverspeed,
-            arrowsOnly: arrowsOnly
+            arrowsOnly: arrowsOnly,
+            roundaboutExit: step.roundaboutExit,
+            nextManeuver: nextManeuver,
+            nextDistance: nextDistance,
+            phoneBat: phoneBatteryPercent,
+            gpsOk: navEngine.gpsOk,
+            ttsMuted: navEngine.ttsMuted
         )
         if !arrowsOnly && !shouldSleep && mode != "long" {
             startMapUpdate()
@@ -187,7 +244,7 @@ final class BandStreamController {
     private func enterStandby() {
         mapTask?.cancel()
         if wasStreaming {
-            bleManager.sendNavIdle()
+            bleManager.sendNavIdle(phoneBat: phoneBatteryPercent, gpsOk: navEngine.gpsOk)
         }
         wasStreaming = false
         wasSleeping = false

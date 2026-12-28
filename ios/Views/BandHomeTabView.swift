@@ -11,6 +11,7 @@ struct BandHomeTabView: View {
     @AppStorage(VoiceGuidanceService.enabledKey) private var voiceGuidanceEnabled: Bool = false
     @AppStorage("arrows_only") private var arrowsOnly: Bool = false
     @AppStorage("directional_vibration") private var directionalVibration: Bool = true
+    @AppStorage("call_sync_enabled") private var callSyncEnabled: Bool = false
     @AppStorage("imperial_units") private var imperialUnits: Bool = false
     @AppStorage("band_map_zoom") private var bandMapZoom: Int = NavilConstants.bandMapZoomDefault
     @AppStorage("speed_limit_kmh") private var speedLimitKmh: Int = 0
@@ -178,6 +179,38 @@ struct BandHomeTabView: View {
                         Toggle("", isOn: $directionalVibration)
                             .labelsHidden()
                             .tint(teal)
+                    }
+                    .padding(.vertical, 8)
+
+                    Divider()
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("Call alert sync")
+                                    .font(.caption.bold())
+                                    .foregroundStyle(ink)
+                                Text("iOS sandboxing blocks reading 3rd-party call notifications automatically.")
+                                    .font(.caption2)
+                                    .foregroundStyle(muted)
+                            }
+                            Spacer()
+                            Toggle("", isOn: $callSyncEnabled)
+                                .labelsHidden()
+                                .tint(teal)
+                        }
+                        Button {
+                            bleManager.sendCallAlert(state: "ringing", caller: "Test Caller", app: "Phone")
+                            Task { @MainActor in
+                                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                                bleManager.sendCallAlert(state: "end", caller: "Test Caller", app: "Phone")
+                            }
+                        } label: {
+                            Text("Test Call Alert")
+                                .font(.caption2.bold())
+                                .foregroundStyle(teal)
+                        }
+                        .disabled(!bleManager.isAuthenticated)
                     }
                     .padding(.vertical, 8)
 

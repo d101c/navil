@@ -1,13 +1,20 @@
 import Foundation
 import CoreLocation
 
-enum TurnManeuver: String, Codable {
+enum TurnManeuver: String, Codable, CaseIterable {
     case straight
     case turnLeft
     case turnRight
     case slightLeft
     case slightRight
+    case sharpLeft
+    case sharpRight
+    case keepLeft
+    case keepRight
+    case forkLeft
+    case forkRight
     case uTurn
+    case roundabout
     case arrive
 
     var label: String {
@@ -17,7 +24,14 @@ enum TurnManeuver: String, Codable {
         case .turnRight: return "Turn right"
         case .slightLeft: return "Slight left"
         case .slightRight: return "Slight right"
+        case .sharpLeft: return "Sharp left"
+        case .sharpRight: return "Sharp right"
+        case .keepLeft: return "Keep left"
+        case .keepRight: return "Keep right"
+        case .forkLeft: return "Fork left"
+        case .forkRight: return "Fork right"
         case .uTurn: return "U-turn"
+        case .roundabout: return "Roundabout"
         case .arrive: return "Arrive"
         }
     }
@@ -27,9 +41,12 @@ enum TurnManeuver: String, Codable {
         case .straight: return "arrow.up"
         case .turnLeft: return "arrow.turn.up.left"
         case .turnRight: return "arrow.turn.up.right"
-        case .slightLeft: return "arrow.up.left"
-        case .slightRight: return "arrow.up.right"
+        case .slightLeft, .keepLeft, .forkLeft: return "arrow.up.left"
+        case .slightRight, .keepRight, .forkRight: return "arrow.up.right"
+        case .sharpLeft: return "arrow.turn.down.left"
+        case .sharpRight: return "arrow.turn.down.right"
         case .uTurn: return "arrow.uturn.down"
+        case .roundabout: return "arrow.triangle.2.circlepath"
         case .arrive: return "mappin.and.ellipse"
         }
     }
@@ -42,7 +59,14 @@ enum TurnManeuver: String, Codable {
         case .turnRight: return "TURN_RIGHT"
         case .slightLeft: return "SLIGHT_LEFT"
         case .slightRight: return "SLIGHT_RIGHT"
+        case .sharpLeft: return "SHARP_LEFT"
+        case .sharpRight: return "SHARP_RIGHT"
+        case .keepLeft: return "KEEP_LEFT"
+        case .keepRight: return "KEEP_RIGHT"
+        case .forkLeft: return "FORK_LEFT"
+        case .forkRight: return "FORK_RIGHT"
         case .uTurn: return "U_TURN"
+        case .roundabout: return "ROUNDABOUT"
         case .arrive: return "ARRIVE"
         }
     }
@@ -53,6 +77,7 @@ struct NavStepInfo: Identifiable, Equatable {
     let maneuver: TurnManeuver
     let distanceMeters: CLLocationDistance
     let streetName: String
+    var roundaboutExit: Int = 0
 
     var formattedDistance: String {
         if distanceMeters >= 1000 {

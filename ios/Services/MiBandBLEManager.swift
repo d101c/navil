@@ -50,6 +50,7 @@ final class MiBandBLEManager: NSObject, ObservableObject {
     }
     private lazy var installer = MiBandRpkInstaller(link: self)
     private lazy var streamer = MiBandNavStreamer(link: self)
+    var onBandCommand: ((String) -> Void)?
 
     var hasSessionKeys: Bool { sessionKeys != nil }
 
@@ -281,7 +282,13 @@ final class MiBandBLEManager: NSObject, ObservableObject {
         offRoute: Bool = false,
         unit: String = "km/h",
         overspeed: Bool = false,
-        arrowsOnly: Bool = false
+        arrowsOnly: Bool = false,
+        roundaboutExit: Int = 0,
+        nextManeuver: String = "",
+        nextDistance: String = "",
+        phoneBat: Int = -1,
+        gpsOk: Bool = false,
+        ttsMuted: Bool = false
     ) {
         streamer.sendNavVector(
             packageName: packageName,
@@ -298,12 +305,22 @@ final class MiBandBLEManager: NSObject, ObservableObject {
             offRoute: offRoute,
             unit: unit,
             overspeed: overspeed,
-            arrowsOnly: arrowsOnly
+            arrowsOnly: arrowsOnly,
+            roundaboutExit: roundaboutExit,
+            nextManeuver: nextManeuver,
+            nextDistance: nextDistance,
+            phoneBat: phoneBat,
+            gpsOk: gpsOk,
+            ttsMuted: ttsMuted
         )
     }
 
-    func sendNavIdle() {
-        streamer.sendNavIdle()
+    func sendNavIdle(phoneBat: Int = -1, gpsOk: Bool = false) {
+        streamer.sendNavIdle(phoneBat: phoneBat, gpsOk: gpsOk)
+    }
+
+    func sendCallAlert(state: String, caller: String, app: String) {
+        streamer.sendCallAlert(state: state, caller: caller, app: app)
     }
 
     func launchBandApp() {
@@ -502,6 +519,11 @@ final class MiBandBLEManager: NSObject, ObservableObject {
             let decoded = data.opcode == MiWearProtocol.opEncrypted
                 ? MiWearProtocol.aes128Ctr(key: keys.decKey, data: data.payload)
                 : data.payload
+            if let action = MiBandNavStreamer.extractBandCommandAction(from: decoded) {
+                appendLog("Band cmd: \(action)")
+                onBandCommand?(action)
+                return
+            }
             let cmd = MiWearProtocol.parsePb(decoded)
             if isInstallingRpk, cmd.firstVarint(1) != 8 {
                 appendLog("RPK diag: rx \(hex(decoded))")

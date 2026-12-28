@@ -40,11 +40,16 @@ final class NavigationEngine: NSObject, ObservableObject {
     @Published var activeRoute: NavRoute?
     @Published var destinationName: String = ""
     @Published var currentStep: NavStepInfo?
+    @Published var nextStep: NavStepInfo?
     @Published var remainingDistanceMeters: CLLocationDistance = 0
     @Published var etaSeconds: TimeInterval = 0
     @Published var turnProgress: Int = -1
     @Published var isOffRoute: Bool = false
     @Published var offRouteMeters: Int = 0
+    @Published private(set) var isRecordingTrip: Bool = false
+    @Published var ttsMuted: Bool = UserDefaults.standard.bool(forKey: "tts_muted") {
+        didSet { UserDefaults.standard.set(ttsMuted, forKey: "tts_muted") }
+    }
     @Published var isNavigating: Bool = false {
         didSet {
             guard isNavigating != oldValue else { return }
@@ -63,6 +68,13 @@ final class NavigationEngine: NSObject, ObservableObject {
     @Published private(set) var activeDestinationPlace: SavedPlaceEntry?
 
     let savedPlaces: SavedPlacesStore
+    let tripHistory: TripHistoryStore
+
+    var gpsOk: Bool {
+        guard let loc = userLocation else { return false }
+        guard loc.horizontalAccuracy >= 0 && loc.horizontalAccuracy <= 35 else { return false }
+        return abs(loc.timestamp.timeIntervalSinceNow) <= 15
+    }
 
     private var hasCourse = false
     private var currentSpeedMs: Double = 0
@@ -80,8 +92,9 @@ final class NavigationEngine: NSObject, ObservableObject {
     private var routeRequestId = 0
     private var simulationTask: Task<Void, Never>?
 
-    init(savedPlaces: SavedPlacesStore? = nil) {
+    init(savedPlaces: SavedPlacesStore? = nil, tripHistory: TripHistoryStore? = nil) {
         self.savedPlaces = savedPlaces ?? SavedPlacesStore()
+        self.tripHistory = tripHistory ?? TripHistoryStore()
         super.init()
         locationManager.delegate = self
         locationManager.desiredAccuracy = kCLLocationAccuracyBestForNavigation
@@ -391,6 +404,36 @@ final class NavigationEngine: NSObject, ObservableObject {
         }
     }
 
+    func skipNextWaypoint() async {
+        guard !viaPoints.isEmpty else { return }
+        viaPoints.removeFirst()
+        if let destination = activeDestination {
+            await calculateRoute(to: destination)
+        }
+    }
+
+    func startTripRecording() {
+        guard !isRecordingTrip else { return }
+        TripRecorder.shared.start()
+        isRecordingTrip = true
+        if let loc = userLocation {
+            TripRecorder.shared.onLocation(loc)
+        }
+    }
+
+    @discardableResult
+    func stopTripRecording() -> TripRecord? {
+        guard isRecordingTrip else { return nil }
+        _ = TripRecorder.shared.stop()
+        isRecordingTrip = false
+        let title = destinationName.isEmpty ? "Navil Trip" : destinationName
+        guard let record = TripRecorder.shared.buildTripRecord(title: title, modeLabel: travelMode.label) else {
+            return nil
+        }
+        tripHistory.saveTrip(record)
+        return record
+    }
+
     private func fetchRoute(from origin: CLLocationCoordinate2D, to destination: MKMapItem) async throws -> NavRoute {
         let target = destination.placemark.coordinate
         let name = destination.name ?? "Destination"
@@ -414,6 +457,7 @@ final class NavigationEngine: NSObject, ObservableObject {
         viaPoints.removeAll()
         activeRoute = nil
         currentStep = nil
+        nextStep = nil
         destinationName = ""
         remainingDistanceMeters = 0
         etaSeconds = 0
@@ -429,6 +473,7 @@ final class NavigationEngine: NSObject, ObservableObject {
     private func updateCurrentStep() {
         guard let route = activeRoute, !route.steps.isEmpty else {
             currentStep = nil
+            nextStep = nil
             remainingDistanceMeters = 0
             etaSeconds = 0
             turnProgress = -1
@@ -448,8 +493,20 @@ final class NavigationEngine: NSObject, ObservableObject {
         currentStep = NavStepInfo(
             maneuver: step.maneuver,
             distanceMeters: stepDistance,
-            streetName: step.streetName
+            streetName: step.streetName,
+            roundaboutExit: step.roundaboutExit
         )
+        if clampedIndex + 1 < route.steps.count {
+            let next = route.steps[clampedIndex + 1]
+            nextStep = NavStepInfo(
+                maneuver: next.maneuver,
+                distanceMeters: next.distance,
+                streetName: next.streetName,
+                roundaboutExit: next.roundaboutExit
+            )
+        } else {
+            nextStep = nil
+        }
 
         let stepKey = "\(clampedIndex)_\(step.maneuver.velaKey)_\(step.streetName)"
         turnProgress = turnProgressPolicy.progress(stepKey: stepKey, remainingMeters: stepDistance)

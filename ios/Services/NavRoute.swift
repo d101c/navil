@@ -8,6 +8,7 @@ struct NavRouteStep {
     let distance: CLLocationDistance
     let streetName: String
     let endCoordinate: CLLocationCoordinate2D
+    var roundaboutExit: Int = 0
 }
 
 /// A route from Valhalla or OSRM. A class so a new route has a distinct identity.
@@ -165,6 +166,7 @@ enum ValhallaRouter {
         let length: Double
         let begin_shape_index: Int
         let street_names: [String]?
+        let roundabout_exit_count: Int?
     }
 
     static func route(
@@ -298,7 +300,8 @@ enum ValhallaRouter {
                         maneuver: mapped,
                         distance: maneuver.length * 1000.0,
                         streetName: maneuver.street_names?.first { !$0.isEmpty } ?? destinationName,
-                        endCoordinate: allPoints[pointIndex]
+                        endCoordinate: allPoints[pointIndex],
+                        roundaboutExit: maneuver.roundabout_exit_count ?? 0
                     )
                 )
             }
@@ -321,11 +324,18 @@ enum ValhallaRouter {
     static func turn(for type: Int) -> TurnManeuver {
         switch type {
         case 4, 5, 6: return .arrive
-        case 10, 11: return .turnRight
-        case 14, 15: return .turnLeft
+        case 9, 37: return .slightRight
+        case 10: return .turnRight
+        case 11: return .sharpRight
         case 12, 13: return .uTurn
-        case 9, 18, 20, 23, 37: return .slightRight
-        case 16, 19, 21, 24, 38: return .slightLeft
+        case 14: return .sharpLeft
+        case 15: return .turnLeft
+        case 16, 38: return .slightLeft
+        case 18, 20: return .forkRight
+        case 19, 21: return .forkLeft
+        case 23: return .keepRight
+        case 24: return .keepLeft
+        case 26, 27: return .roundabout
         default: return .straight
         }
     }
