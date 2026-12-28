@@ -243,7 +243,11 @@ final class MiBandNavStreamer {
                 if Self.valuesEqual(prevVal, curVal) {
                     delta.removeValue(forKey: key)
                 } else if curVal == nil && prevVal != nil {
-                    delta[key] = (key == "roundaboutExit") ? 0 : ""
+                    if key == "roundaboutExit" {
+                        delta[key] = 0
+                    } else {
+                        delta[key] = ""
+                    }
                 }
             }
             obj = delta

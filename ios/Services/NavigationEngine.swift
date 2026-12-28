@@ -117,7 +117,7 @@ final class NavigationEngine: NSObject, ObservableObject {
         }
     }
 
-    private static func runOnMain(_ work: @escaping @MainActor () -> Void) {
+    nonisolated private static func runOnMain(_ work: @escaping @MainActor @Sendable () -> Void) {
         if Thread.isMainThread {
             MainActor.assumeIsolated(work)
         } else {
