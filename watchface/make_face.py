@@ -16,7 +16,7 @@ ORANGE, GREY, RED = '#fb923c', '#a1a1aa', '#f87171'
 
 # Band 9 data sources (Mi Create src/data/sources.json, "xiaomi_band_9").
 HOUR, MINUTE, DAY, WEEKDAY, MONTH = '0811', '1011', '1812', '2012', '1012'
-HEART, STEPS, CALORIE, STAND = '0822', '0821', '0823', '0824'
+HEART, STEPS, CALORIE, STAND, BATTERY = '0822', '0821', '0823', '0824', '0841'
 
 DAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT']
 MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MEI', 'JUN', 'JUL', 'AGU', 'SEP', 'OKT', 'NOV', 'DES']
@@ -71,12 +71,12 @@ def main():
 
     draw.ellipse((92, 58, 100, 66), fill=RED)          # top colon dot
     draw.ellipse((92, 84, 100, 92), fill=BLUE)
-    text(10, 188, [('{', WHITE)], 22)
-    text(16, 216, [('// private info,', GREY)], 14, 'Regular')
-    text(16, 234, [('// do NOT share', GREY)], 14, 'Regular')
-    for y, key in ((268, 'heart'), (304, 'steps'), (340, 'calorie'), (376, 'stand')):
+    text(10, 184, [('{', WHITE)], 22)
+    text(16, 208, [('// private info,', GREY)], 14, 'Regular')
+    text(16, 226, [('// do NOT share', GREY)], 14, 'Regular')
+    for y, key in ((258, 'heart'), (290, 'steps'), (322, 'calorie'), (354, 'stand'), (386, 'batt')):
         text(8, y, [('"', CYAN), (key, GREEN), ('"', CYAN), (':', WHITE)], 18)
-    for y in (268, 304, 340):
+    for y in (258, 290, 322, 354):
         text(178, y, [(',', WHITE)], 18)
     text(10, 418, [('}', WHITE)], 22)
     bg.save(images / 'background.png')
@@ -116,10 +116,11 @@ def main():
     date_row(screen, preview, images, WHITE)
 
     for name, source, y, digits, demo in (
-        ('heart', HEART, 249, 3, '85'),
-        ('steps', STEPS, 285, 5, '2112'),
-        ('calorie', CALORIE, 321, 4, '212'),
-        ('stand', STAND, 357, 2, '4'),
+        ('heart', HEART, 239, 3, '85'),
+        ('steps', STEPS, 271, 5, '2112'),
+        ('calorie', CALORIE, 303, 4, '212'),
+        ('stand', STAND, 335, 2, '4'),
+        ('batt', BATTERY, 367, 3, '82'),
     ):
         number(name, source, value, 176 - 13 * digits, y, digits, demo, align=2, zeros=False)
 
