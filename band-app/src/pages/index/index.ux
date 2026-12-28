@@ -69,17 +69,28 @@
       <div class="l-bg-wrap" onclick="cycleZoom">
         <image if="{{showMapImage}}" class="top-map-landscape" src="{{mapSrc}}"></image>
       </div>
+      <div if="{{landStatusDotColor}}" class="l-status-dot" style="background-color:{{landStatusDotColor}};"></div>
+      <div class="l-progress-rail">
+        <div if="{{showProgress}}" class="l-progress-fill" style="width:{{landProgressWidth}}px;background-color:{{landProgressColor}};"></div>
+      </div>
       <div class="l-bottom-card">
-        <!-- Columns ordered right-to-left so tilted 90deg CW reads top-to-bottom: Distance / Speed / Clock -->
-        <div class="spr-col">
-          <image for="{{clockSprites}}" style="width:{{$item.w}}px;height:{{$item.h}}px;" src="{{$item.src}}"></image>
+        <!-- Columns ordered left-to-right so tilted 90deg CCW reads top-to-bottom: Maneuver+Distance / Speed+Clock -->
+        <div class="l-speed-clock-col">
+          <div class="l-clock-zone" onclick="toggleNorthUp">
+            <image for="{{clockSprites}}" style="width:{{$item.w}}px;height:{{$item.h}}px;" src="{{$item.src}}"></image>
+          </div>
+          <div class="l-col-hairline"></div>
+          <div class="l-speed-zone" onclick="toggleArrowsOnly">
+            <image for="{{speedSprites}}" style="width:{{$item.w}}px;height:{{$item.h}}px;" src="{{$item.src}}"></image>
+            <image class="spr-kmh" src="{{speedUnitSrc}}"></image>
+          </div>
         </div>
-        <div class="spr-col">
-          <image for="{{speedSprites}}" style="width:{{$item.w}}px;height:{{$item.h}}px;" src="{{$item.src}}"></image>
-          <image class="spr-kmh" src="/common/sprites/s_kmh.png"></image>
-        </div>
-        <div class="spr-col">
-          <image class="land-arrow" src="{{landArrowSrc}}"></image>
+        <div class="l-row-hairline"></div>
+        <div class="l-turn-col">
+          <stack class="land-arrow-wrap">
+            <image class="land-arrow" src="{{landArrowSrc}}"></image>
+            <image if="{{landExitSrc}}" class="land-exit-badge" src="{{landExitSrc}}"></image>
+          </stack>
           <image for="{{distSprites}}" style="width:{{$item.w}}px;height:{{$item.h}}px;" src="{{$item.src}}"></image>
         </div>
       </div>
@@ -137,9 +148,23 @@ const LAND_ARROWS = {
   ROUNDABOUT: '/common/arrows_land/roundabout.png'
 }
 
-const D_H = { '0': 26, '1': 26, '2': 26, '3': 26, '4': 26, '5': 26, '6': 26, '7': 26, '8': 26, '9': 26, colon: 16, dash: 16, dot: 14, k: 26, m: 39 }
+const D_W = 42
+const S_W = 32
+const C_W = 22
+const D_H = { '0': 26, '1': 26, '2': 26, '3': 26, '4': 26, '5': 26, '6': 26, '7': 26, '8': 26, '9': 26, colon: 16, dash: 16, dot: 14, k: 26, m: 38, f: 20, t: 20, i: 14 }
 const S_H = { '0': 20, '1': 20, '2': 20, '3': 20, '4': 20, '5': 20, '6': 20, '7': 20, '8': 20, '9': 20, dash: 14 }
-const C_H = { '0': 16, '1': 16, '2': 16, '3': 16, '4': 16, '5': 16, '6': 16, '7': 16, '8': 16, '9': 16, colon: 10, dash: 10 }
+const C_H = { '0': 16, '1': 16, '2': 16, '3': 16, '4': 16, '5': 16, '6': 16, '7': 16, '8': 16, '9': 16, colon: 10, dash: 12, dot: 10 }
+
+function speedUnitSprite(unit, overspeed) {
+  const u = String(unit || '').toLowerCase()
+  const prefix = overspeed ? 's_red' : 's'
+  return u.indexOf('mph') >= 0 ? `/common/sprites/${prefix}_mph.png` : `/common/sprites/${prefix}_kmh.png`
+}
+
+function resolveLandExitSprite(exitNum) {
+  const n = (typeof exitNum === 'number' && isFinite(exitNum)) ? Math.floor(exitNum) : 0
+  return (n >= 1 && n <= 9) ? `/common/sprites/e_${n}.png` : ''
+}
 
 const B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 
@@ -166,18 +191,40 @@ function decodeBase64ToUint8(b64) {
 function toSprites(text, prefix, w, hMap) {
   const out = []
   const s = String(text || '').toLowerCase()
-  for (let i = 0; i < s.length; i++) {
-    const ch = s[i]
-    if (ch === ' ') continue
+  const unitMatch = s.match(/([a-z]+)\s*$/)
+  let body = s
+  let unit = ''
+  if (unitMatch) {
+    body = s.slice(0, unitMatch.index)
+    unit = unitMatch[1]
+  }
+  const emitChar = (ch) => {
     let key = ''
     if (ch >= '0' && ch <= '9') key = ch
-    else if (ch === '.') key = 'dot'
+    else if (ch === '.' || ch === ',') key = 'dot'
     else if (ch === ':') key = 'colon'
     else if (ch === '-') key = 'dash'
-    else if (ch === 'm') key = 'm'
-    else if (ch === 'k') key = 'k'
+    else if (ch >= 'a' && ch <= 'z') key = ch
     if (key && hMap[key]) {
       out.push({ src: `/common/sprites/${prefix}_${key}.png`, w: w, h: hMap[key] })
+    }
+  }
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i]
+    if (ch === ' ') continue
+    emitChar(ch)
+  }
+  // Never emit partial unit glyphs (e.g. "mi" -> "m") if any character in the unit is missing.
+  if (unit) {
+    let allMapped = true
+    for (let i = 0; i < unit.length; i++) {
+      if (!hMap[unit[i]]) {
+        allMapped = false
+        break
+      }
+    }
+    if (allMapped) {
+      for (let i = 0; i < unit.length; i++) emitChar(unit[i])
     }
   }
   return out
@@ -188,11 +235,14 @@ export default {
     clock: '--:--',
     speed: '0',
     unit: 'km/h',
+    isOverspeed: false,
+    speedUnitSrc: '/common/sprites/s_kmh.png',
     speedColor: '#ffffff',
     distance: '-- m',
     street: '',
     arrowSrc: ARROWS.STRAIGHT,
     landArrowSrc: LAND_ARROWS.STRAIGHT,
+    landExitSrc: '',
     roundaboutExit: 0,
     nextArrowSrc: '',
     nextDistance: '',
@@ -215,6 +265,9 @@ export default {
     showProgress: false,
     progressWidth: 8,
     progressColor: '#14b8a6',
+    landProgressWidth: 8,
+    landProgressColor: '#2dd4bf',
+    landStatusDotColor: '',
     isSleeping: false,
     serverSleep: false,
     peekUntil: 0,
@@ -229,9 +282,9 @@ export default {
     rxTotal: 0,
     rxGot: 0,
     rxParts: [],
-    distSprites: toSprites('--m', 'd', 42, D_H),
-    speedSprites: toSprites('0', 's', 32, S_H),
-    clockSprites: toSprites('--:--', 'c', 22, C_H)
+    distSprites: toSprites('--m', 'd', D_W, D_H),
+    speedSprites: toSprites('0', 's', S_W, S_H),
+    clockSprites: toSprites('--:--', 'c', C_W, C_H)
   },
   onInit() {
     this.peekTimer = null
@@ -281,6 +334,7 @@ export default {
         this.showActions = false
         this.ttsMuted = false
         this.roundaboutExit = 0
+        this.landExitSrc = ''
         this.showNextTurn = false
         this.nextArrowSrc = ''
         this.nextDistance = ''
@@ -289,9 +343,15 @@ export default {
           this.statusColor = '#5eead4'
           this.progressColor = '#14b8a6'
         }
+        this.isOverspeed = false
+        this.landProgressWidth = 8
+        this.landProgressColor = '#2dd4bf'
+        this.landStatusDotColor = ''
         this.lastNavStatus = 'Live'
         this.street = ''
         this.speedColor = '#ffffff'
+        this.speedUnitSrc = speedUnitSprite(this.unit, false)
+        this.speedSprites = toSprites(this.speed, 's', S_W, S_H)
         this.showMapImage = false
         const old = this.mapSrc
         this.mapSrc = ''
@@ -323,20 +383,26 @@ export default {
         this.showLandscape = this.isLandscape
         this.showPortrait = !this.isLandscape
         // Sprite lists and image sources are only touched on change; each rewrite redraws them.
-        if (msg.speed !== undefined && String(msg.speed) !== this.speed) {
-          this.speed = String(msg.speed)
-          this.speedSprites = toSprites(this.speed, 's', 32, S_H)
+        const nextOverspeed = (msg.overspeed === true)
+        const speedChanged = (msg.speed !== undefined && String(msg.speed) !== this.speed)
+        const unitChanged = (typeof msg.unit === 'string' && msg.unit.length > 0 && msg.unit !== this.unit)
+        const overspeedChanged = (nextOverspeed !== this.isOverspeed)
+        if (speedChanged) this.speed = String(msg.speed)
+        if (unitChanged) this.unit = msg.unit
+        if (overspeedChanged) this.isOverspeed = nextOverspeed
+        if (speedChanged || overspeedChanged) {
+          this.speedSprites = toSprites(this.speed, this.isOverspeed ? 's_red' : 's', S_W, S_H)
         }
-        if (typeof msg.unit === 'string' && msg.unit.length > 0 && msg.unit !== this.unit) {
-          this.unit = msg.unit
+        if (unitChanged || overspeedChanged) {
+          this.speedUnitSrc = speedUnitSprite(this.unit, this.isOverspeed)
         }
-        const nextSpeedColor = msg.overspeed === true ? '#f87171' : '#ffffff'
+        const nextSpeedColor = this.isOverspeed ? '#f87171' : '#ffffff'
         if (this.speedColor !== nextSpeedColor) {
           this.speedColor = nextSpeedColor
         }
         if (msg.distance && msg.distance !== this.distance) {
           this.distance = msg.distance
-          this.distSprites = toSprites(this.distance, 'd', 42, D_H)
+          this.distSprites = toSprites(this.distance, 'd', D_W, D_H)
         }
         const nextStreet = (typeof msg.street === 'string' && msg.street !== 'Waiting for phone...') ? msg.street : ''
         if (nextStreet !== this.street) {
@@ -354,6 +420,7 @@ export default {
         const nextExit = (typeof msg.roundaboutExit === 'number' && isFinite(msg.roundaboutExit) && msg.roundaboutExit > 0) ? Math.floor(msg.roundaboutExit) : 0
         if (this.roundaboutExit !== nextExit) {
           this.roundaboutExit = nextExit
+          this.landExitSrc = resolveLandExitSprite(nextExit)
         }
         const nextArrow = (typeof msg.nextManeuver === 'string' && ARROWS[msg.nextManeuver]) ? ARROWS[msg.nextManeuver] : ''
         const nextDist = (typeof msg.nextDistance === 'string') ? msg.nextDistance : ''
@@ -376,11 +443,18 @@ export default {
           this.statusColor = nextOffRoute ? '#f87171' : '#5eead4'
           this.progressColor = nextOffRoute ? '#ef4444' : '#14b8a6'
         }
+        const nextLandProgressColor = this.offRoute ? '#f59e0b' : (this.isOverspeed ? '#f87171' : '#2dd4bf')
+        if (this.landProgressColor !== nextLandProgressColor) {
+          this.landProgressColor = nextLandProgressColor
+        }
+        this.updateLandStatusDot()
         if (typeof msg.progress === 'number' && isFinite(msg.progress) && msg.progress >= 0) {
           const pct = Math.min(100, Math.max(0, msg.progress))
           const nextW = Math.max(8, Math.round((152 * pct) / 100))
+          const nextLandW = Math.max(8, Math.round((192 * pct) / 100))
           if (!this.showProgress) this.showProgress = true
           if (this.progressWidth !== nextW) this.progressWidth = nextW
+          if (this.landProgressWidth !== nextLandW) this.landProgressWidth = nextLandW
         } else if (this.showProgress) {
           this.showProgress = false
         }
@@ -534,6 +608,15 @@ export default {
     const nextColor = this.gpsOk === false ? '#fbbf24' : '#a1a1aa'
     if (this.statusBadge !== nextBadge) this.statusBadge = nextBadge
     if (this.statusBadgeColor !== nextColor) this.statusBadgeColor = nextColor
+    this.updateLandStatusDot()
+  },
+  updateLandStatusDot() {
+    let dot = ''
+    if (this.offRoute) dot = '#f59e0b'
+    else if (this.isOverspeed) dot = '#f87171'
+    else if (this.gpsOk === false) dot = '#fbbf24'
+    else if (this.gpsOk === true) dot = '#2dd4bf'
+    if (this.landStatusDotColor !== dot) this.landStatusDotColor = dot
   },
   wakePeek() {
     this.clearPeekTimer()
@@ -601,7 +684,7 @@ export default {
     const hh = String(d.getHours()).padStart(2, '0')
     const mm = String(d.getMinutes()).padStart(2, '0')
     this.clock = `${hh}:${mm}`
-    this.clockSprites = toSprites(this.clock, 'c', 22, C_H)
+    this.clockSprites = toSprites(this.clock, 'c', C_W, C_H)
   }
 }
 </script>
@@ -902,7 +985,7 @@ export default {
   justify-content: center;
 }
 .sleep-hint {
-  color: #3f3f46;
+  color: #787882;
   font-size: 12px;
   text-align: center;
 }
@@ -947,41 +1030,115 @@ export default {
 .landscape-wrap {
   width: 192px;
   height: 490px;
+  background-color: #09090b;
 }
 .l-bg-wrap {
+  margin-left: 0px;
+  margin-top: 0px;
   width: 192px;
-  height: 490px;
+  height: 208px;
+  background-color: #09090b;
 }
 .top-map-landscape {
   width: 192px;
-  height: 224px;
+  height: 208px;
 }
-.land-arrow {
-  width: 52px;
-  height: 52px;
-  margin-bottom: 6px;
+.l-status-dot {
+  margin-left: 164px;
+  margin-top: 14px;
+  width: 14px;
+  height: 14px;
+  border-radius: 7px;
+  border-width: 2px;
+  border-color: #09090b;
+}
+.l-progress-rail {
+  margin-left: 0px;
+  margin-top: 208px;
+  width: 192px;
+  height: 4px;
+  background-color: #27272a;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+}
+.l-progress-fill {
+  height: 4px;
 }
 .l-bottom-card {
   margin-left: 0px;
-  margin-top: 196px;
+  margin-top: 212px;
   width: 192px;
-  height: 294px;
-  border-radius: 30px;
-  background-color: #18181b;
+  height: 278px;
+  background-color: #09090b;
   flex-direction: row;
   align-items: center;
-  justify-content: space-around;
-  padding-left: 12px;
-  padding-right: 16px;
+  justify-content: center;
+  padding-left: 10px;
+  padding-right: 10px;
+  padding-top: 10px;
+  padding-bottom: 16px;
 }
-.spr-col {
+.l-speed-clock-col {
+  width: 78px;
+  height: 252px;
   flex-direction: column;
   align-items: center;
   justify-content: center;
 }
+.l-speed-zone {
+  width: 78px;
+  height: 136px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.l-col-hairline {
+  width: 44px;
+  height: 1px;
+  background-color: #27272a;
+  margin-top: 6px;
+  margin-bottom: 6px;
+}
+.l-clock-zone {
+  width: 78px;
+  height: 96px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.l-row-hairline {
+  width: 1px;
+  height: 224px;
+  background-color: #27272a;
+  margin-left: 7px;
+  margin-right: 7px;
+}
+.l-turn-col {
+  width: 79px;
+  height: 252px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.land-arrow-wrap {
+  width: 52px;
+  height: 52px;
+  margin-bottom: 6px;
+}
+.land-arrow {
+  width: 52px;
+  height: 52px;
+}
+.land-exit-badge {
+  margin-left: 28px;
+  margin-top: 0px;
+  width: 24px;
+  height: 24px;
+}
 .spr-kmh {
   width: 24px;
-  height: 54px;
+  height: 52px;
   margin-top: 6px;
 }
 </style>
