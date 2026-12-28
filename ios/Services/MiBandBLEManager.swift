@@ -31,6 +31,7 @@ final class MiBandBLEManager: NSObject, ObservableObject {
     private var charTx5F: CBCharacteristic?
 
     private var rxBuffer = Data()
+    private var loggedMaxWriteLength = false
     private struct QueuedFrame {
         let isPriority: Bool
         var chunks: [Data]
@@ -254,6 +255,7 @@ final class MiBandBLEManager: NSObject, ObservableObject {
         isAuthenticated = false
         sessionKeys = nil
         rxBuffer = Data()
+        loggedMaxWriteLength = false
         writeQueue.removeAll()
         streamer.resetStatusKeepalive()
     }
@@ -726,6 +728,10 @@ extension MiBandBLEManager: CBPeripheralDelegate {
                     peripheral.setNotifyValue(true, for: ch)
                 } else if ch.uuid == char5FUUID {
                     charTx5F = ch
+                    if !loggedMaxWriteLength {
+                        loggedMaxWriteLength = true
+                        appendLog("BLE TX maxWriteWithoutResponse=\(peripheral.maximumWriteValueLength(for: .withoutResponse))B")
+                    }
                 }
             }
             if charRx5E != nil && charTx5F != nil {
@@ -735,8 +741,14 @@ extension MiBandBLEManager: CBPeripheralDelegate {
     }
 
     nonisolated func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) {
-        Task { @MainActor in
-            flushWriteQueue()
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                flushWriteQueue()
+            }
+        } else {
+            Task { @MainActor in
+                flushWriteQueue()
+            }
         }
     }
 

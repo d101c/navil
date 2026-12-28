@@ -7,6 +7,7 @@ import UIKit
 enum MapFrameRenderer {
     static let bandSize = CGSize(width: 192, height: 490)
     private static let snapshotTimeout: TimeInterval = 4
+    private static var cachedJpegQuality: [String: CGFloat] = [:]
 
     /// Renders a zoomed-in dark-mode segment map behind the large turn arrow (portrait 192x345 / landscape 192x208).
     static func renderDarkSegmentMap(
@@ -91,12 +92,14 @@ enum MapFrameRenderer {
         } else {
             finalImg = baseImg
         }
-        var quality = jpegQuality
+        let cacheKey = "\(landscape ? 1 : 0)_\(zoom)"
+        var quality = cachedJpegQuality[cacheKey] ?? jpegQuality
         var jpeg = finalImg.jpegData(compressionQuality: quality)
         while let data = jpeg, data.count > NavilConstants.mapMaxBytes, quality > 0.05 {
             quality -= 0.07
             jpeg = finalImg.jpegData(compressionQuality: quality)
         }
+        cachedJpegQuality[cacheKey] = quality
         return jpeg
     }
 

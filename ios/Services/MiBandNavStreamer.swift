@@ -9,10 +9,24 @@ final class MiBandNavStreamer {
     private var lastVectorDate = Date.distantPast
     private var lastStatusDate = Date.distantPast
     private static let statusKeepaliveInterval: TimeInterval = 20.0
+    private var lastSentFullState: [String: Any]?
+    private var deltaTickCount: Int = 0
+    private static let fullSnapshotInterval = 10
+    private static let stickyKeys = [
+        "street", "orientation", "unit", "phoneBat", "gpsOk",
+        "ttsMuted", "arrowsOnly", "nextManeuver", "nextDistance",
+        "roundaboutExit", "statusText"
+    ]
+    private var frameGeneration: Int = 0
+    private var lastUploadedJpeg: Data?
     private var isSendingFrame: Bool = false
 
     func resetStatusKeepalive() {
         lastStatusDate = .distantPast
+        lastSentFullState = nil
+        deltaTickCount = 0
+        lastUploadedJpeg = nil
+        frameGeneration += 1
     }
 
     init(link: MiBandBLEManager) {
@@ -198,7 +212,7 @@ final class MiBandNavStreamer {
             lastStatusDate = now
         }
 
-        let obj = Self.buildVectorPayload(
+        let fullObj = Self.buildVectorPayload(
             speedKmh: speedKmh,
             distance: distance,
             street: street,
@@ -220,14 +234,47 @@ final class MiBandNavStreamer {
             gpsOk: gpsOk,
             ttsMuted: ttsMuted
         )
+        let obj: [String: Any]
+        if let prev = lastSentFullState, !vibrate, deltaTickCount < Self.fullSnapshotInterval {
+            var delta = fullObj
+            for key in Self.stickyKeys {
+                let prevVal = prev[key]
+                let curVal = fullObj[key]
+                if Self.valuesEqual(prevVal, curVal) {
+                    delta.removeValue(forKey: key)
+                } else if curVal == nil && prevVal != nil {
+                    delta[key] = (key == "roundaboutExit") ? 0 : ""
+                }
+            }
+            obj = delta
+            deltaTickCount += 1
+        } else {
+            obj = fullObj
+            deltaTickCount = 1
+        }
+        lastSentFullState = fullObj
         guard let json = try? JSONSerialization.data(withJSONObject: obj) else { return }
         let msgCmd = MiWearProtocol.buildThirdPartyMessage(packageName: packageName, fingerprint: fp, content: json)
         link.sendEncryptedCommand(msgCmd, highPriority: true)
     }
 
+    private static func valuesEqual(_ a: Any?, _ b: Any?) -> Bool {
+        switch (a, b) {
+        case (nil, nil): return true
+        case let (x as String, y as String): return x == y
+        case let (x as Int, y as Int): return x == y
+        case let (x as Bool, y as Bool): return x == y
+        default: return false
+        }
+    }
+
     func sendNavIdle(packageName: String = NavilConstants.bandPackage, phoneBat: Int = -1, gpsOk: Bool = false) {
         link.latestDarkMapImage = nil
         lastVector = ""
+        lastSentFullState = nil
+        deltaTickCount = 0
+        lastUploadedJpeg = nil
+        frameGeneration += 1
         guard link.isAuthenticated, !link.isInstallingRpk, let fp = link.appFingerprints[packageName] else { return }
         let obj = Self.buildIdlePayload(phoneBat: phoneBat, gpsOk: gpsOk)
         guard let json = try? JSONSerialization.data(withJSONObject: obj) else { return }
@@ -248,15 +295,25 @@ final class MiBandNavStreamer {
     func launchBandApp(packageName: String = NavilConstants.bandPackage, uri: String = "/pages/index") {
         guard link.isAuthenticated, !link.isInstallingRpk, let fp = link.appFingerprints[packageName] else { return }
         lastStatusDate = .distantPast
+        lastSentFullState = nil
+        deltaTickCount = 0
+        lastUploadedJpeg = nil
         let cmd = MiWearProtocol.buildThirdPartyLaunchApp(packageName: packageName, fingerprint: fp, uri: uri)
         link.sendEncryptedCommand(cmd, highPriority: true)
         link.appendLog("Opening Navil on Mi Band 9 (\(uri))...")
     }
 
     func sendNavFrame(packageName: String = NavilConstants.bandPackage, jpegData: Data) async {
-        guard link.isAuthenticated, !link.isInstallingRpk, !isSendingFrame, let fp = link.appFingerprints[packageName] else { return }
+        guard link.isAuthenticated, !link.isInstallingRpk, let fp = link.appFingerprints[packageName] else { return }
+        if jpegData == lastUploadedJpeg { return }
+        frameGeneration += 1
+        let gen = frameGeneration
         isSendingFrame = true
-        defer { isSendingFrame = false }
+        defer {
+            if frameGeneration == gen {
+                isSendingFrame = false
+            }
+        }
         let b64 = jpegData.base64EncodedString()
         let chunkSize = 480
         let total = (b64.count + chunkSize - 1) / chunkSize
@@ -274,19 +331,21 @@ final class MiBandNavStreamer {
 
         let chars = Array(b64)
         for i in 0..<total {
-            guard link.isAuthenticated, !link.isInstallingRpk, !Task.isCancelled else { return }
+            guard link.isAuthenticated, !link.isInstallingRpk, !Task.isCancelled, frameGeneration == gen else { return }
             let start = i * chunkSize
             let end = min(start + chunkSize, chars.count)
             sendJson(["type": "jc", "id": id, "i": i, "d": String(chars[start..<end])])
             if link.hasPendingWrites {
                 // Sleeping alone lets chunks pile up on a slow link and reach the band in a burst.
-                while link.hasPendingWrites && link.isAuthenticated && !Task.isCancelled {
+                while link.hasPendingWrites && link.isAuthenticated && !Task.isCancelled && frameGeneration == gen {
                     try? await Task.sleep(nanoseconds: 15_000_000)
                 }
             } else {
                 try? await Task.sleep(nanoseconds: 10_000_000)
             }
         }
+        guard frameGeneration == gen, !Task.isCancelled, link.isAuthenticated else { return }
+        lastUploadedJpeg = jpegData
         if !link.hasPendingWrites {
             try? await Task.sleep(nanoseconds: 20_000_000)
         }
