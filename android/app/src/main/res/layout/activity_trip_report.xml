@@ -13,7 +13,7 @@
         android:layout_height="0dp"
         android:layout_weight="0.46">
 
-        <com.bandnav.android.ui.Trip3DTerrainView
+        <com.navil.android.ui.Trip3DTerrainView
             android:id="@+id/terrain3DView"
             android:layout_width="match_parent"
             android:layout_height="match_parent" />
@@ -262,7 +262,7 @@
                     android:layout_height="wrap_content"
                     android:orientation="vertical">
 
-                    <com.bandnav.android.ui.TripInteractiveChartView
+                    <com.navil.android.ui.TripInteractiveChartView
                         android:id="@+id/interactiveChartView"
                         android:layout_width="match_parent"
                         android:layout_height="132dp" />

@@ -64,7 +64,7 @@
             android:background="@drawable/bg_report_card"
             android:padding="2dp">
 
-            <com.bandnav.android.ui.Trip3DTerrainView
+            <com.navil.android.ui.Trip3DTerrainView
                 android:id="@+id/studioPreview3D"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent" />
