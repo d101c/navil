@@ -63,4 +63,58 @@ final class SharedPlaceTests: XCTestCase {
         XCTAssertEqual(place.coordinate?.latitude, -6.1753924)
         XCTAssertEqual(place.coordinate?.longitude, 106.8271528)
     }
+
+    func testParsesPercentEncodedPinAndPrefersOverCamera() {
+        let place = SharedPlaceParser.parseLink(
+            "https://www.google.com/maps/place/Hap+Hap+Sports/@-6.99,107.55,17z/data=%213d-6.9812345%214d107.5612345"
+        )
+        XCTAssertEqual(place.name, "Hap Hap Sports")
+        XCTAssertEqual(place.coordinate?.latitude, -6.9812345)
+        XCTAssertEqual(place.coordinate?.longitude, 107.5612345)
+    }
+
+    func testParsesCoordinateFromLLAndCenterParams() {
+        let fromLL = SharedPlaceParser.parseLink("https://maps.google.com/?q=Hap+Hap+Sports&ll=-6.981,107.561")
+        XCTAssertEqual(fromLL.name, "Hap Hap Sports")
+        XCTAssertEqual(fromLL.coordinate?.latitude, -6.981)
+        XCTAssertEqual(fromLL.coordinate?.longitude, 107.561)
+
+        let fromCenter = SharedPlaceParser.parseLink("https://www.google.com/maps?center=-6.982,+107.562")
+        XCTAssertNil(fromCenter.name)
+        XCTAssertEqual(fromCenter.coordinate?.latitude, -6.982)
+        XCTAssertEqual(fromCenter.coordinate?.longitude, 107.562)
+    }
+
+    func testFallsBackToCameraCoordinateWhenNoPin() {
+        let place = SharedPlaceParser.parseLink(
+            "https://www.google.com/maps/place/Hap+Hap+Sports/@-6.9812345,107.5612345,17z"
+        )
+        XCTAssertEqual(place.name, "Hap Hap Sports")
+        XCTAssertEqual(place.coordinate?.latitude, -6.9812345)
+        XCTAssertEqual(place.coordinate?.longitude, 107.5612345)
+    }
+
+    func testHTMLFallbackExtractsCenterCoordinate() async {
+        let html = #"""
+        <html><head>
+        <meta property="og:image" content="https://maps.google.com/maps/api/staticmap?center=-6.98123%2C107.56123&amp;zoom=17" />
+        </head></html>
+        """#
+        let resolver = SharedPlaceResolver(
+            redirect: { _ in nil },
+            fetchHTML: { _ in html }
+        )
+        let place = await resolver.resolve("https://maps.app.goo.gl/9kEe3Q")
+        XCTAssertEqual(place.coordinate?.latitude, -6.98123)
+        XCTAssertEqual(place.coordinate?.longitude, 107.56123)
+    }
+
+    func testFallbackQueriesSimplifiesIndonesianAddress() {
+        let raw = "Hap Hap Sports, Jl.Gandasoli Cikambuy RT.01/05 Gandasri Katapang, Banyusari, Kec. Katapang, Kabupaten Bandung, Jawa Barat 40971"
+        let queries = PhotonSearch.fallbackQueries(for: raw)
+        XCTAssertEqual(queries.first, raw)
+        XCTAssertTrue(queries.contains("Hap Hap Sports, Bandung"))
+        XCTAssertTrue(queries.contains("Hap Hap Sports"))
+        XCTAssertLessThanOrEqual(queries.count, 4)
+    }
 }

@@ -78,18 +78,19 @@ enum PhotonSearch {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
+        // nil means the last service was unreachable, an empty list means nothing matched.
+        var lastResult: [MKMapItem]?
+
         if let url = buildPhotonURL(query: trimmed, near: near),
            let data = await fetch(url: url) {
             let places = parsePhotonJSON(data)
             if !places.isEmpty {
                 return places.map { $0.toMapItem() }
             }
+            lastResult = []
         }
 
-        // nil means the last service was unreachable, an empty list means nothing matched.
-        var lastResult: [MKMapItem]?
         for countryCodes in ["id", nil] as [String?] {
-            lastResult = nil
             if let url = buildNominatimURL(query: trimmed, near: near, countryCodes: countryCodes),
                let data = await fetch(url: url) {
                 let places = parseNominatimJSON(data).map { $0.toMapItem() }
@@ -99,7 +100,110 @@ enum PhotonSearch {
                 lastResult = places
             }
         }
+
+        let candidates = fallbackQueries(for: trimmed)
+        for candidate in candidates {
+            if let local = await searchMapKit(candidate, near: near) {
+                if !local.isEmpty {
+                    return local
+                }
+                lastResult = []
+            }
+        }
+
+        for candidate in candidates.dropFirst() {
+            if let url = buildPhotonURL(query: candidate, near: near),
+               let data = await fetch(url: url) {
+                let places = parsePhotonJSON(data)
+                if !places.isEmpty {
+                    return places.map { $0.toMapItem() }
+                }
+                lastResult = []
+            }
+        }
+
         return lastResult
+    }
+
+    static func fallbackQueries(for query: String) -> [String] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+
+        var results: [String] = []
+        var seen = Set<String>()
+        func add(_ value: String) {
+            let cleaned = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleaned.isEmpty, seen.insert(cleaned.lowercased()).inserted else { return }
+            results.append(cleaned)
+        }
+
+        add(trimmed)
+
+        let stripped = stripNoise(trimmed)
+        if stripped != trimmed {
+            add(stripped)
+        }
+
+        let parts = trimmed.components(separatedBy: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        if parts.count >= 2 {
+            let first = parts[0]
+            if let locality = bestLocality(in: Array(parts.dropFirst())) {
+                add("\(first), \(locality)")
+            }
+            add(first)
+        }
+
+        return Array(results.prefix(4))
+    }
+
+    private static func stripNoise(_ text: String) -> String {
+        var output = text
+        let patterns = [
+            #"\bRT\.?\s*\d+(?:\s*/\s*(?:RW\.?\s*)?\d+)?\b"#,
+            #"\bRW\.?\s*\d+\b"#,
+            #"\s*\b\d{5}\b\s*$"#
+        ]
+        for pattern in patterns {
+            output = output.replacingOccurrences(of: pattern, with: "", options: [.regularExpression, .caseInsensitive])
+        }
+        output = output.replacingOccurrences(of: #"\s*,\s*,+"#, with: ", ", options: .regularExpression)
+        output = output.replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
+        return output.trimmingCharacters(in: CharacterSet(charactersIn: " ,"))
+    }
+
+    private static func bestLocality(in parts: [String]) -> String? {
+        let prefixes = ["kabupaten ", "kab. ", "kota ", "kecamatan ", "kec. "]
+        for part in parts.reversed() {
+            let lower = part.lowercased()
+            if prefixes.contains(where: { lower.hasPrefix($0) }) {
+                for prefix in prefixes where lower.hasPrefix(prefix) {
+                    let trimmed = String(part.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty { return trimmed }
+                }
+            }
+        }
+        let cleanedLast = stripNoise(parts.last ?? "")
+        return cleanedLast.isEmpty ? nil : cleanedLast
+    }
+
+    private static func searchMapKit(_ query: String, near: CLLocationCoordinate2D?) async -> [MKMapItem]? {
+        let request = MKLocalSearch.Request()
+        request.naturalLanguageQuery = query
+        if let near {
+            request.region = MKCoordinateRegion(
+                center: near,
+                latitudinalMeters: 50_000,
+                longitudinalMeters: 50_000
+            )
+        }
+        do {
+            let response = try await MKLocalSearch(request: request).start()
+            return response.mapItems
+        } catch {
+            return nil
+        }
     }
 
     static func buildPhotonURL(query: String, near: CLLocationCoordinate2D?) -> URL? {

@@ -9,7 +9,8 @@ struct SharedPlace {
 /// Mirrors android/app/src/main/java/com/bandnav/android/data/SharedPlace.kt.
 enum SharedPlaceParser {
     private static let number = #"-?\d+(?:\.\d+)?"#
-    private static let queryKeys = ["q", "query", "destination", "daddr"]
+    private static let nameQueryKeys = ["q", "query", "destination", "daddr"]
+    private static let coordQueryKeys = ["q", "query", "destination", "daddr", "ll", "sll", "center"]
 
     static func findLink(_ text: String) -> String? {
         guard let range = text.range(of: #"https://\S+"#, options: [.regularExpression, .caseInsensitive]) else {
@@ -42,15 +43,53 @@ enum SharedPlaceParser {
         for item in components.percentEncodedQueryItems ?? [] {
             query[item.name] = decode(item.value ?? "")
         }
-        let candidates = queryKeys.compactMap { query[$0] } +
-            ["place", "search"].compactMap { segment(after: $0, in: segments) }
+        let pathCandidates = ["place", "search"].compactMap { segment(after: $0, in: segments) }
+        let nameCandidates = nameQueryKeys.compactMap { query[$0] } + pathCandidates
+        let coordCandidates = coordQueryKeys.compactMap { query[$0] } + pathCandidates
 
-        // "!3d…!4d…" is the pin itself. "@lat,lng" is only the camera, so it is ignored.
-        let pin = match(#"!3d(\#(number))!4d(\#(number))"#, in: link)
+        let decodedLink = link.removingPercentEncoding ?? link
+        // "!3d…!4d…" is the pin itself; prefer it over explicit params and "@lat,lng" camera fallback.
+        let pin = match(#"!3d(\#(number))!4d(\#(number))"#, in: decodedLink)
+            ?? match(#"!3d(\#(number))!4d(\#(number))"#, in: link)
+        let explicit = coordCandidates.lazy.compactMap(coordinate).first
+        let camera = match(#"@(\#(number)),\s*\+?(\#(number))"#, in: decodedLink)
         return SharedPlace(
-            name: candidates.first { !$0.isEmpty && coordinate($0) == nil },
-            coordinate: pin ?? candidates.lazy.compactMap(coordinate).first
+            name: nameCandidates.first { !$0.isEmpty && coordinate($0) == nil },
+            coordinate: pin ?? explicit ?? camera
         )
+    }
+
+    static func parseHTML(_ html: String) -> (redirectURL: String?, place: SharedPlace) {
+        let normalized = html
+            .replacingOccurrences(of: "&amp;", with: "&")
+            .replacingOccurrences(of: "\\u003d", with: "=", options: .caseInsensitive)
+            .replacingOccurrences(of: "\\u0026", with: "&", options: .caseInsensitive)
+        let decoded = normalized.removingPercentEncoding ?? normalized
+
+        let redirectURL = firstCapture(
+            pattern: #"http-equiv=["']?refresh["']?[^>]*content=["'][^"']*url=([^"'\s>]+)"#,
+            in: normalized
+        ) ?? firstCapture(
+            pattern: #"property=["']og:url["'][^>]*content=["']([^"']+)["']"#,
+            in: normalized
+        ) ?? firstCapture(
+            pattern: #"window\.location(?:\.href)?\s*=\s*["']([^"']+)["']"#,
+            in: normalized
+        )
+
+        let coord = match(#"!3d(\#(number))!4d(\#(number))"#, in: decoded)
+            ?? match(#"(?:center|markers|ll|sll)=(\#(number))(?:,|%2[Cc])\s*\+?(\#(number))"#, in: decoded)
+            ?? match(#"@(\#(number)),\s*\+?(\#(number))"#, in: decoded)
+
+        return (redirectURL.flatMap { isMapsLink($0) ? $0 : nil }, SharedPlace(name: nil, coordinate: coord))
+    }
+
+    private static func firstCapture(pattern: String, in text: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
+              let found = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let range = Range(found.range(at: 1), in: text)
+        else { return nil }
+        return String(text[range])
     }
 
     private static func segment(after marker: String, in segments: [String]) -> String? {
@@ -79,8 +118,23 @@ enum SharedPlaceParser {
 
 struct SharedPlaceResolver {
     private static let maxRedirects = 5
+    private static let maxHTMLBytes = 256 * 1024
 
-    var redirect: (String) async -> String? = SharedPlaceResolver.httpRedirect
+    var redirect: (String) async -> String?
+    private var fetchHTML: (String) async -> String?
+
+    init() {
+        self.redirect = Self.httpRedirect
+        self.fetchHTML = Self.httpHTML
+    }
+
+    init(
+        redirect: @escaping (String) async -> String?,
+        fetchHTML: @escaping (String) async -> String? = { _ in nil }
+    ) {
+        self.redirect = redirect
+        self.fetchHTML = fetchHTML
+    }
 
     func resolve(_ sharedText: String) async -> SharedPlace {
         if let coordinate = SharedPlaceParser.coordinate(sharedText) {
@@ -98,7 +152,22 @@ struct SharedPlaceResolver {
             place = SharedPlace(name: found.name ?? place.name, coordinate: found.coordinate)
             if place.coordinate != nil || hops == Self.maxRedirects { break }
             hops += 1
-            link = await redirect(current)
+            if let next = await redirect(current) {
+                link = next
+                continue
+            }
+            if let html = await fetchHTML(current) {
+                let extracted = SharedPlaceParser.parseHTML(html)
+                if let coord = extracted.place.coordinate {
+                    place.coordinate = coord
+                    break
+                }
+                if let next = extracted.redirectURL, next != current {
+                    link = next
+                    continue
+                }
+            }
+            link = nil
         }
         place.name = title ?? place.name
         return place
@@ -112,6 +181,19 @@ struct SharedPlaceResolver {
               let location = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Location")
         else { return nil }
         return URL(string: location, relativeTo: url)?.absoluteString
+    }
+
+    private static func httpHTML(_ link: String) async -> String? {
+        guard let url = URL(string: link) else { return nil }
+        var request = URLRequest(url: url, timeoutInterval: 10)
+        request.setValue(NavilConstants.httpUserAgent, forHTTPHeaderField: "User-Agent")
+        guard let (data, response) = try? await URLSession.shared.data(for: request, delegate: RedirectBlocker()),
+              let http = response as? HTTPURLResponse,
+              (200...299).contains(http.statusCode),
+              !data.isEmpty
+        else { return nil }
+        let capped = data.prefix(Self.maxHTMLBytes)
+        return String(data: capped, encoding: .utf8) ?? String(data: capped, encoding: .isoLatin1)
     }
 }
 
