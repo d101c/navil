@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate crisp, supersampled RGBA landscape sprites for Mi Band (VelaOS QuickApp).
+"""Generate crisp, tightly kerned RGBA landscape sprites for Mi Band (VelaOS QuickApp).
 
 Sprites are stored rotated 90 deg CW relative to upright reading orientation so
 they render upright when the 192x490 band is held horizontally (top edge left).
@@ -8,6 +8,7 @@ Equivalently: stored.rotate(+90, expand=True) -> upright.
 
 from __future__ import annotations
 
+import math
 import os
 from pathlib import Path
 from typing import Dict, List, Tuple
@@ -32,8 +33,8 @@ FONT_CANDIDATES_MEDIUM = [
 ]
 
 SCALE = 4
-MIN_MARGIN_PX = 2
-DRAW_MARGIN_PX = 3
+VERT_MARGIN_PX = 2    # >=2px transparent top/bottom in upright orientation
+HORIZ_PAD_PX = 1      # tight 1px left/right kerning padding in upright orientation
 
 COLOR_CLOCK = (0xA5, 0xA5, 0xAE, 255)      # #a5a5ae (>=7:1 on #09090b)
 COLOR_DIST = (0xFF, 0xFF, 0xFF, 255)       # #ffffff
@@ -79,8 +80,12 @@ def find_font_for_cap_height(font_path: str, target_cap_px: int, scale: int = SC
     return best_font
 
 
-def save_rotated_rgba(upright: Image.Image, out_path: Path) -> Tuple[int, int]:
-    """Downscale 4x -> 1x with LANCZOS, rotate 90 deg CW for band landscape, save RGBA."""
+def save_rotated_rgba(
+    upright: Image.Image,
+    out_path: Path,
+    tight_h_pad: int | None = None,
+) -> Tuple[int, int]:
+    """Downscale 4x -> 1x with LANCZOS, optionally exact-crop H padding, rotate 90 deg CW."""
     w, h = upright.size
     final_w, final_h = w // SCALE, h // SCALE
     down = upright.resize((final_w, final_h), Image.Resampling.LANCZOS)
@@ -88,6 +93,16 @@ def save_rotated_rgba(upright: Image.Image, out_path: Path) -> Tuple[int, int]:
     r, g, b, a = down.split()
     a = a.point(lambda v: 0 if v <= 4 else v)
     down = Image.merge("RGBA", (r, g, b, a))
+
+    if tight_h_pad is not None:
+        bb = down.getbbox()
+        if bb is not None:
+            crop = down.crop((bb[0], 0, bb[2], final_h))
+            cw = crop.size[0] + 2 * tight_h_pad
+            padded = Image.new("RGBA", (cw, final_h), (0, 0, 0, 0))
+            padded.alpha_composite(crop, (tight_h_pad, 0))
+            down = padded
+
     # ROTATE_270 == rotate(-90) == 90 deg CW.
     # Verify: stored.rotate(+90, expand=True) restores upright orientation.
     stored = down.transpose(Image.Transpose.ROTATE_270)
@@ -95,10 +110,10 @@ def save_rotated_rgba(upright: Image.Image, out_path: Path) -> Tuple[int, int]:
     return stored.size
 
 
-def compute_digit_metrics(font: ImageFont.FreeTypeFont, up_w: int, up_h: int) -> Tuple[float, float, float]:
+def compute_digit_metrics(font: ImageFont.FreeTypeFont, up_h: int) -> Tuple[float, float, float]:
     """Return (baseline_y, midline_y, cap_height) on 4x canvas centered vertically."""
-    cw, ch = up_w * SCALE * 2, up_h * SCALE * 2
-    _, top, _, bot = measure_glyph_bbox("0", font, cw, ch)
+    s = up_h * SCALE * 3
+    _, top, _, bot = measure_glyph_bbox("0", font, s, s)
     cap_h = bot - top
     target_top = (up_h * SCALE - cap_h) / 2.0
     baseline_y = target_top + cap_h
@@ -106,57 +121,58 @@ def compute_digit_metrics(font: ImageFont.FreeTypeFont, up_w: int, up_h: int) ->
     return baseline_y, midline_y, float(cap_h)
 
 
-def render_text_glyph(
+def render_tight_text_glyph(
     text: str,
     font: ImageFont.FreeTypeFont,
-    up_w: int,
     up_h: int,
     color: Tuple[int, int, int, int],
     baseline_y: float,
-    min_margin: int = DRAW_MARGIN_PX,
+    h_pad_px: int = HORIZ_PAD_PX,
+    v_margin_px: int = VERT_MARGIN_PX,
 ) -> Image.Image:
-    cw, ch = up_w * SCALE, up_h * SCALE
-    # Draw on slightly larger temp canvas so we can center horizontally by visual ink bbox
-    tmp = Image.new("RGBA", (cw * 2, ch * 2), (0, 0, 0, 0))
+    """Render glyph cropped tightly to ink width + h_pad_px on left/right."""
+    ch = up_h * SCALE
+    tmp_w = ch * 2
+    tmp = Image.new("RGBA", (tmp_w, ch * 2), (0, 0, 0, 0))
     d = ImageDraw.Draw(tmp)
-    d.text((cw, baseline_y), text, font=font, fill=color, anchor="ms")
+    d.text((tmp_w // 2, baseline_y), text, font=font, fill=color, anchor="ms")
     bbox = tmp.getbbox()
     if bbox is None:
         raise ValueError(f"Empty glyph for {text!r}")
 
     gw = bbox[2] - bbox[0]
     gh = bbox[3] - bbox[1]
-    max_w = (up_w - 2 * min_margin) * SCALE
-    max_h = (up_h - 2 * min_margin) * SCALE
-    if gw > max_w or gh > max_h:
+    max_h = (up_h - 2 * v_margin_px) * SCALE
+    if gh > max_h:
         raise ValueError(
-            f"Glyph {text!r} too large for upright {up_w}x{up_h}: "
-            f"ink={gw/SCALE:.1f}x{gh/SCALE:.1f} max={max_w/SCALE:.1f}x{max_h/SCALE:.1f}"
+            f"Glyph {text!r} too tall for upright height {up_h}: ink_h={gh/SCALE:.1f} max={max_h/SCALE:.1f}"
         )
 
+    final_w = math.ceil(gw / SCALE) + 2 * h_pad_px
+    cw = final_w * SCALE
     out = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
     crop = tmp.crop(bbox)
     paste_x = (cw - gw) // 2
     paste_y = int(round(bbox[1]))
-    # Clamp strictly within safe margin vertically
-    lo_y = min_margin * SCALE
-    hi_y = ch - min_margin * SCALE - gh
+    lo_y = v_margin_px * SCALE
+    hi_y = ch - v_margin_px * SCALE - gh
     paste_y = max(lo_y, min(hi_y, paste_y))
     out.alpha_composite(crop, (paste_x, paste_y))
     return out
 
 
 def render_dot(
-    up_w: int,
     up_h: int,
     color: Tuple[int, int, int, int],
     baseline_y: float,
     diameter_px: float,
+    h_pad_px: int = HORIZ_PAD_PX,
 ) -> Image.Image:
-    cw, ch = up_w * SCALE, up_h * SCALE
+    diam = round(diameter_px * SCALE)
+    final_w = math.ceil(diam / SCALE) + 2 * h_pad_px
+    cw, ch = final_w * SCALE, up_h * SCALE
     out = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
     d = ImageDraw.Draw(out)
-    diam = round(diameter_px * SCALE)
     x0 = (cw - diam) // 2
     y1 = round(baseline_y)
     y0 = y1 - diam
@@ -165,18 +181,19 @@ def render_dot(
 
 
 def render_colon(
-    up_w: int,
     up_h: int,
     color: Tuple[int, int, int, int],
     midline_y: float,
     diameter_px: float,
     spacing_px: float,
+    h_pad_px: int = HORIZ_PAD_PX,
 ) -> Image.Image:
-    """Two crisp symmetric dots centered around midline_y."""
-    cw, ch = up_w * SCALE, up_h * SCALE
+    """Two crisp symmetric dots centered around midline_y, tightly padded."""
+    diam = round(diameter_px * SCALE)
+    final_w = math.ceil(diam / SCALE) + 2 * h_pad_px
+    cw, ch = final_w * SCALE, up_h * SCALE
     out = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
     d = ImageDraw.Draw(out)
-    diam = round(diameter_px * SCALE)
     x0 = (cw - diam) // 2
     half_gap = (spacing_px * SCALE) / 2.0
     for cy in (midline_y - half_gap, midline_y + half_gap):
@@ -186,19 +203,20 @@ def render_colon(
 
 
 def render_dash(
-    up_w: int,
     up_h: int,
     color: Tuple[int, int, int, int],
     midline_y: float,
     bar_w_px: float,
     bar_h_px: float,
+    h_pad_px: int = HORIZ_PAD_PX,
 ) -> Image.Image:
     """Crisp rounded horizontal bar centered exactly on midline_y."""
-    cw, ch = up_w * SCALE, up_h * SCALE
-    out = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
-    d = ImageDraw.Draw(out)
     bw = round(bar_w_px * SCALE)
     bh = round(bar_h_px * SCALE)
+    final_w = math.ceil(bw / SCALE) + 2 * h_pad_px
+    cw, ch = final_w * SCALE, up_h * SCALE
+    out = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+    d = ImageDraw.Draw(out)
     x0 = (cw - bw) // 2
     y0 = round(midline_y - bh / 2.0)
     d.rounded_rectangle((x0, y0, x0 + bw - 1, y0 + bh - 1), radius=bh * 0.35, fill=color)
@@ -211,12 +229,13 @@ def render_unit_label(
     up_w: int,
     up_h: int,
     color: Tuple[int, int, int, int],
-    min_margin: int = DRAW_MARGIN_PX,
+    h_margin: int = HORIZ_PAD_PX,
+    v_margin: int = VERT_MARGIN_PX,
 ) -> Image.Image:
-    """Render compact unit string ('km/h', 'mph') centered with >=min_margin on all sides."""
+    """Render compact unit string ('km/h', 'mph') centered with safe margins."""
     cw, ch = up_w * SCALE, up_h * SCALE
-    max_w = (up_w - 2 * min_margin) * SCALE
-    max_h = (up_h - 2 * min_margin) * SCALE
+    max_w = (up_w - 2 * h_margin) * SCALE
+    max_h = (up_h - 2 * v_margin) * SCALE
 
     chosen_font = None
     chosen_bbox = None
@@ -246,7 +265,7 @@ def render_exit_badge(
     digit: str,
     font: ImageFont.FreeTypeFont,
     size_px: int = 24,
-    margin_px: int = MIN_MARGIN_PX,
+    margin_px: int = 3,
 ) -> Image.Image:
     """Render roundabout exit pill badge: #09090b bold digit on #2dd4bf circle."""
     cs = size_px * SCALE
@@ -268,7 +287,6 @@ def render_exit_badge(
 
 def generate_all() -> Dict[str, Tuple[int, int]]:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    # Remove any stale PNGs in sprites dir before regenerating
     for old in OUT_DIR.glob("*.png"):
         old.unlink()
 
@@ -280,71 +298,77 @@ def generate_all() -> Dict[str, Tuple[int, int]]:
     dims: Dict[str, Tuple[int, int]] = {}
 
     # 1. Clock set: c_* (#a5a5ae, Medium, upright height 22px -> stored width 22px)
-    c_font = find_font_for_cap_height(font_med_path, target_cap_px=14)
-    c_base, c_mid, _ = compute_digit_metrics(c_font, 16, 22)
+    c_font = find_font_for_cap_height(font_med_path, target_cap_px=15)
+    c_base, c_mid, _ = compute_digit_metrics(c_font, 22)
     for digit in "0123456789":
-        img = render_text_glyph(digit, c_font, 16, 22, COLOR_CLOCK, c_base)
-        dims[f"c_{digit}.png"] = save_rotated_rgba(img, OUT_DIR / f"c_{digit}.png")
+        img = render_tight_text_glyph(digit, c_font, 22, COLOR_CLOCK, c_base)
+        dims[f"c_{digit}.png"] = save_rotated_rgba(img, OUT_DIR / f"c_{digit}.png", tight_h_pad=1)
     dims["c_colon.png"] = save_rotated_rgba(
-        render_colon(10, 22, COLOR_CLOCK, c_mid, diameter_px=2.8, spacing_px=7.6),
+        render_colon(22, COLOR_CLOCK, c_mid, diameter_px=2.8, spacing_px=8.0),
         OUT_DIR / "c_colon.png",
+        tight_h_pad=1,
     )
     dims["c_dash.png"] = save_rotated_rgba(
-        render_dash(12, 22, COLOR_CLOCK, c_mid, bar_w_px=5.5, bar_h_px=2.2),
+        render_dash(22, COLOR_CLOCK, c_mid, bar_w_px=6.0, bar_h_px=2.2),
         OUT_DIR / "c_dash.png",
+        tight_h_pad=1,
     )
     dims["c_dot.png"] = save_rotated_rgba(
-        render_dot(10, 22, COLOR_CLOCK, c_base, diameter_px=2.8),
+        render_dot(22, COLOR_CLOCK, c_base, diameter_px=2.8),
         OUT_DIR / "c_dot.png",
+        tight_h_pad=1,
     )
 
-    # 2. Distance set: d_* (#ffffff, Bold, upright height 42px -> stored width 42px)
-    d_font = find_font_for_cap_height(font_bold_path, target_cap_px=27)
-    d_base, d_mid, _ = compute_digit_metrics(d_font, 26, 42)
+    # 2. Distance set: d_* (#ffffff, Bold, upright height 40px -> stored width 40px)
+    d_font = find_font_for_cap_height(font_bold_path, target_cap_px=28)
+    d_base, d_mid, _ = compute_digit_metrics(d_font, 40)
     for digit in "0123456789":
-        img = render_text_glyph(digit, d_font, 26, 42, COLOR_DIST, d_base)
-        dims[f"d_{digit}.png"] = save_rotated_rgba(img, OUT_DIR / f"d_{digit}.png")
+        img = render_tight_text_glyph(digit, d_font, 40, COLOR_DIST, d_base)
+        dims[f"d_{digit}.png"] = save_rotated_rgba(img, OUT_DIR / f"d_{digit}.png", tight_h_pad=1)
     dims["d_colon.png"] = save_rotated_rgba(
-        render_colon(16, 42, COLOR_DIST, d_mid, diameter_px=5.2, spacing_px=14.0),
+        render_colon(40, COLOR_DIST, d_mid, diameter_px=5.0, spacing_px=14.0),
         OUT_DIR / "d_colon.png",
+        tight_h_pad=1,
     )
     dims["d_dash.png"] = save_rotated_rgba(
-        render_dash(16, 42, COLOR_DIST, d_mid, bar_w_px=9.5, bar_h_px=4.0),
+        render_dash(40, COLOR_DIST, d_mid, bar_w_px=10.0, bar_h_px=4.0),
         OUT_DIR / "d_dash.png",
+        tight_h_pad=1,
     )
     dims["d_dot.png"] = save_rotated_rgba(
-        render_dot(14, 42, COLOR_DIST, d_base, diameter_px=5.2),
+        render_dot(40, COLOR_DIST, d_base, diameter_px=5.0),
         OUT_DIR / "d_dot.png",
+        tight_h_pad=1,
     )
-    for ch, up_w in [("k", 26), ("m", 38), ("f", 20), ("t", 20), ("i", 14)]:
-        img = render_text_glyph(ch, d_font, up_w, 42, COLOR_DIST, d_base)
-        dims[f"d_{ch}.png"] = save_rotated_rgba(img, OUT_DIR / f"d_{ch}.png")
+    for ch in ("k", "m", "f", "t", "i"):
+        img = render_tight_text_glyph(ch, d_font, 40, COLOR_DIST, d_base)
+        dims[f"d_{ch}.png"] = save_rotated_rgba(img, OUT_DIR / f"d_{ch}.png", tight_h_pad=1)
 
     # 3. Speed set: s_* (#5feed9) and s_red_* (#f87171) (Bold, upright height 32px)
-    s_font = find_font_for_cap_height(font_bold_path, target_cap_px=19)
-    s_base, s_mid, _ = compute_digit_metrics(s_font, 20, 32)
-    # Match unit font size across km/h and mph so optical height matches cleanly
+    s_font = find_font_for_cap_height(font_bold_path, target_cap_px=22)
+    s_base, s_mid, _ = compute_digit_metrics(s_font, 32)
     for prefix, color in [("s_", COLOR_SPEED), ("s_red_", COLOR_OVERSPEED)]:
         for digit in "0123456789":
-            img = render_text_glyph(digit, s_font, 20, 32, color, s_base)
-            dims[f"{prefix}{digit}.png"] = save_rotated_rgba(img, OUT_DIR / f"{prefix}{digit}.png")
+            img = render_tight_text_glyph(digit, s_font, 32, color, s_base)
+            dims[f"{prefix}{digit}.png"] = save_rotated_rgba(img, OUT_DIR / f"{prefix}{digit}.png", tight_h_pad=1)
         dims[f"{prefix}dash.png"] = save_rotated_rgba(
-            render_dash(14, 32, color, s_mid, bar_w_px=7.5, bar_h_px=3.2),
+            render_dash(32, color, s_mid, bar_w_px=8.0, bar_h_px=3.2),
             OUT_DIR / f"{prefix}dash.png",
+            tight_h_pad=1,
         )
         dims[f"{prefix}kmh.png"] = save_rotated_rgba(
-            render_unit_label("km/h", font_bold_path, 52, 24, color),
+            render_unit_label("km/h", font_bold_path, 48, 22, color, h_margin=2, v_margin=3),
             OUT_DIR / f"{prefix}kmh.png",
         )
         dims[f"{prefix}mph.png"] = save_rotated_rgba(
-            render_unit_label("mph", font_bold_path, 52, 24, color),
+            render_unit_label("mph", font_bold_path, 48, 22, color, h_margin=2, v_margin=3),
             OUT_DIR / f"{prefix}mph.png",
         )
 
     # 4. Roundabout exit badges: e_1..9 (24x24, #09090b digit on #2dd4bf circle)
     e_font = find_font_for_cap_height(font_bold_path, target_cap_px=10)
     for digit in "123456789":
-        img = render_exit_badge(digit, e_font, size_px=24, margin_px=DRAW_MARGIN_PX)
+        img = render_exit_badge(digit, e_font, size_px=24, margin_px=3)
         dims[f"e_{digit}.png"] = save_rotated_rgba(img, OUT_DIR / f"e_{digit}.png")
 
     return dims
@@ -372,13 +396,20 @@ def verify_all() -> None:
         if im.mode != "RGBA":
             errors.append(f"{f.name}: mode={im.mode} (expected RGBA)")
         w, h = im.size
-        bb = im.getbbox()
+        # Check margins in upright space so vertical/horizontal expectations are clear
+        up = im.convert("RGBA").rotate(90, expand=True)
+        uw, uh = up.size
+        bb = up.getbbox()
         if bb is None:
             errors.append(f"{f.name}: empty image")
             continue
-        left, top, right, bottom = bb[0], bb[1], w - bb[2], h - bb[3]
-        if min(left, top, right, bottom) < MIN_MARGIN_PX:
-            errors.append(f"{f.name}: margin L={left} T={top} R={right} B={bottom} (<{MIN_MARGIN_PX}px)")
+        left, top, right, bottom = bb[0], bb[1], uw - bb[2], uh - bb[3]
+        min_lr = 2 if f.name.startswith("e_") else 1
+        min_tb = 2
+        if top < min_tb or bottom < min_tb:
+            errors.append(f"{f.name}: upright T/B margin T={top} B={bottom} (<{min_tb}px)")
+        if left < min_lr or right < min_lr:
+            errors.append(f"{f.name}: upright L/R margin L={left} R={right} (<{min_lr}px)")
         rows.append((f.name, w, h, sz, (left, top, right, bottom)))
 
     # Midline alignment checks (in upright space)
@@ -428,8 +459,29 @@ def verify_all() -> None:
     else:
         print(f"  unit dims      all match {next(iter(unit_sizes.values()))} OK")
 
-    print("\n--- Generated Sprites ---")
-    print(f"{'filename':16s} {'(w, h)':10s} {'bytes':>6s}  {'margins (L,T,R,B)'}")
+    # Worst-case string width checks (upright advances = sum of stored heights)
+    def str_width(prefix: str, s: str) -> int:
+        mp = {".": "dot", ":": "colon", "-": "dash"}
+        total = 0
+        for ch in s:
+            key = mp.get(ch, ch)
+            total += Image.open(OUT_DIR / f"{prefix}{key}.png").size[1]
+        return total
+
+    print("\n--- Tight String Widths (landscape advance px) ---")
+    for lbl, pref, sample in [
+        ("dist", "d_", "1.2km"),
+        ("dist", "d_", "250m"),
+        ("dist", "d_", "125.4km"),
+        ("speed", "s_", "68"),
+        ("speed", "s_", "120"),
+        ("clock", "c_", "14:30"),
+        ("clock", "c_", "23:59"),
+    ]:
+        print(f"  {lbl:5s} {sample:8s} -> {str_width(pref, sample)}px")
+
+    print("\n--- Generated Sprites (stored WxH) ---")
+    print(f"{'filename':16s} {'(w, h)':10s} {'bytes':>6s}  {'upright margins (L,T,R,B)'}")
     for name, w, h, sz, m in rows:
         print(f"{name:16s} ({w:2d}, {h:2d})  {sz:6d}  {m}")
     print(f"\nTotal: {len(rows)} files, {total_bytes} bytes ({total_bytes / 1024:.1f} KiB)")
