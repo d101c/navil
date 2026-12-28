@@ -378,6 +378,7 @@ final class BandStreamController {
         let currentOrientation = orientation
         let isLandscape = currentOrientation == "landscape"
 
+        let renderStartedAt = Date()
         let zoom = UserDefaults.standard.object(forKey: "band_map_zoom") as? Int ?? NavilConstants.bandMapZoomDefault
         let jpeg = await MapFrameRenderer.renderDarkSegmentMap(
             center: loc.coordinate,
@@ -395,7 +396,7 @@ final class BandStreamController {
         await bleManager.sendNavFrame(jpegData: jpeg)
         guard !Task.isCancelled, bleManager.isAuthenticated else { return }
         lastMapLocation = loc
-        lastMapDate = Date()
+        lastMapDate = renderStartedAt
         lastMapOrientation = currentOrientation
         lastMapHeading = heading
         lastMapManeuver = maneuver
