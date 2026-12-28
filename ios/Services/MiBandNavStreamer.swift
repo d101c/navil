@@ -19,7 +19,6 @@ final class MiBandNavStreamer {
     ]
     private var frameGeneration: Int = 0
     private var lastUploadedJpeg: Data?
-    private var isSendingFrame: Bool = false
 
     func resetStatusKeepalive() {
         lastStatusDate = .distantPast
@@ -312,12 +311,6 @@ final class MiBandNavStreamer {
         if jpegData == lastUploadedJpeg { return }
         frameGeneration += 1
         let gen = frameGeneration
-        isSendingFrame = true
-        defer {
-            if frameGeneration == gen {
-                isSendingFrame = false
-            }
-        }
         let b64 = jpegData.base64EncodedString()
         let chunkSize = 480
         let total = (b64.count + chunkSize - 1) / chunkSize

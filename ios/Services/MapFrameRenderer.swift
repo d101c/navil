@@ -103,19 +103,54 @@ enum MapFrameRenderer {
         return jpeg
     }
 
-    /// A cancelled snapshotter may never call back, so the timeout resumes the caller itself.
-    private static func takeSnapshot(_ options: MKMapSnapshotter.Options) async -> MKMapSnapshotter.Snapshot? {
-        let snapshotter = MKMapSnapshotter(options: options)
-        return await withCheckedContinuation { cont in
-            var pending: CheckedContinuation<MKMapSnapshotter.Snapshot?, Never>? = cont
-            let finish: (MKMapSnapshotter.Snapshot?) -> Void = { snapshot in
-                pending?.resume(returning: snapshot)
-                pending = nil
+    @MainActor
+    private final class SnapshotRequest {
+        private let snapshotter: MKMapSnapshotter
+        private var pending: CheckedContinuation<MKMapSnapshotter.Snapshot?, Never>?
+        private var timeoutTask: Task<Void, Never>?
+
+        init(options: MKMapSnapshotter.Options) {
+            self.snapshotter = MKMapSnapshotter(options: options)
+        }
+
+        func start(timeout: TimeInterval) async -> MKMapSnapshotter.Snapshot? {
+            if Task.isCancelled { return nil }
+            return await withCheckedContinuation { cont in
+                pending = cont
+                snapshotter.start(with: .main) { [weak self] snapshot, _ in
+                    MainActor.assumeIsolated {
+                        self?.finish(snapshot)
+                    }
+                }
+                timeoutTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                    guard !Task.isCancelled else { return }
+                    self?.cancel()
+                }
             }
-            snapshotter.start(with: .main) { snapshot, _ in finish(snapshot) }
-            DispatchQueue.main.asyncAfter(deadline: .now() + snapshotTimeout) {
-                snapshotter.cancel()
-                finish(nil)
+        }
+
+        func cancel() {
+            snapshotter.cancel()
+            finish(nil)
+        }
+
+        private func finish(_ snapshot: MKMapSnapshotter.Snapshot?) {
+            timeoutTask?.cancel()
+            timeoutTask = nil
+            pending?.resume(returning: snapshot)
+            pending = nil
+        }
+    }
+
+    /// A cancelled snapshotter may never call back, so timeout and cancellation resume the caller itself.
+    private static func takeSnapshot(_ options: MKMapSnapshotter.Options) async -> MKMapSnapshotter.Snapshot? {
+        let request = SnapshotRequest(options: options)
+        return await withTaskCancellationHandler {
+            await request.start(timeout: snapshotTimeout)
+        } onCancel: {
+            Task { @MainActor in
+                request.cancel()
             }
         }
     }
