@@ -22,6 +22,8 @@ final class BandStreamController {
     private var lastMapManeuver: String = ""
     private var lastMapRouteId: ObjectIdentifier?
     private var lastRecordedLocation: CLLocation?
+    private var wakeContinuation: CheckedContinuation<Void, Never>?
+    private var pendingWake = false
 
     init(
         navEngine: NavigationEngine,
@@ -34,6 +36,9 @@ final class BandStreamController {
         UIDevice.current.isBatteryMonitoringEnabled = true
         self.bleManager.onBandCommand = { [weak self] action in
             self?.handleBandCommand(action)
+        }
+        self.navEngine.onStateChange = { [weak self] in
+            self?.signalWake()
         }
     }
 
@@ -79,18 +84,46 @@ final class BandStreamController {
 
     func run() async {
         while !Task.isCancelled {
-            let sentLocation = navEngine.userLocation
             await tick()
-            await waitForNextFix(after: sentLocation)
+            await waitForNextWake()
         }
     }
 
-    /// A new GPS fix is sent at once; the interval only paces the loop while the position is unchanged.
-    private func waitForNextFix(after location: CLLocation?) async {
-        let deadline = Date().addingTimeInterval(Double(NavilConstants.streamIntervalNanoseconds) / 1_000_000_000)
-        while !Task.isCancelled, navEngine.userLocation === location, Date() < deadline {
-            try? await Task.sleep(nanoseconds: 100_000_000)
+    private func signalWake() {
+        if let cont = wakeContinuation {
+            wakeContinuation = nil
+            cont.resume()
+        } else {
+            pendingWake = true
         }
+    }
+
+    /// Wakes immediately on location, heading, step, or off-route updates; falls back to `streamIntervalNanoseconds`.
+    private func waitForNextWake() async {
+        if pendingWake || Task.isCancelled {
+            pendingWake = false
+            return
+        }
+        let timeoutTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: NavilConstants.streamIntervalNanoseconds)
+            guard !Task.isCancelled else { return }
+            self?.signalWake()
+        }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                if pendingWake || Task.isCancelled {
+                    pendingWake = false
+                    cont.resume()
+                } else {
+                    wakeContinuation = cont
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.signalWake()
+            }
+        }
+        timeoutTask.cancel()
     }
 
     private func tick() async {
@@ -218,10 +251,17 @@ final class BandStreamController {
 
     /// Runs beside the HUD loop so a slow snapshot or upload never holds back arrows and distance.
     private func startMapUpdate() {
-        guard mapTask == nil else { return }
+        let maneuver = navEngine.currentStep?.maneuver.velaKey ?? ""
+        if mapTask != nil {
+            guard lastMapManeuver != maneuver || lastMapOrientation != orientation else { return }
+            mapTask?.cancel()
+            mapTask = nil
+        }
         mapTask = Task {
             await sendDarkMapIfNeeded()
-            mapTask = nil
+            if !Task.isCancelled {
+                mapTask = nil
+            }
         }
     }
 

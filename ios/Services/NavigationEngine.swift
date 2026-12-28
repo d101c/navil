@@ -76,6 +76,8 @@ final class NavigationEngine: NSObject, ObservableObject {
         return abs(loc.timestamp.timeIntervalSinceNow) <= 15
     }
 
+    var onStateChange: (() -> Void)?
+
     private var hasCourse = false
     private var currentSpeedMs: Double = 0
     private var lastGpsCourse: CLLocationDirection?
@@ -101,6 +103,26 @@ final class NavigationEngine: NSObject, ObservableObject {
         locationManager.distanceFilter = 1
         locationManager.headingFilter = 4
         locationManager.pausesLocationUpdatesAutomatically = false
+        updateActivityType()
+    }
+
+    private func updateActivityType() {
+        switch travelMode {
+        case .car, .motor:
+            locationManager.activityType = .automotiveNavigation
+        case .bike:
+            locationManager.activityType = .otherNavigation
+        case .hike, .walk:
+            locationManager.activityType = .fitness
+        }
+    }
+
+    private static func runOnMain(_ work: @escaping @MainActor () -> Void) {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated(work)
+        } else {
+            Task { @MainActor in work() }
+        }
     }
 
     func requestLocationPermission() {
@@ -220,6 +242,7 @@ final class NavigationEngine: NSObject, ObservableObject {
         guard mode != travelMode else { return }
         travelMode = mode
         UserDefaults.standard.set(mode.rawValue, forKey: "travel_mode")
+        updateActivityType()
         refreshEffectiveHeading()
         if isNavigating, let destination = activeDestination {
             await calculateRoute(to: destination)
@@ -520,6 +543,7 @@ final class NavigationEngine: NSObject, ObservableObject {
             remainingDistanceMeters = total
             etaSeconds = route.estimatedRemainingSeconds(remainingMeters: total, mode: travelMode)
         }
+        onStateChange?()
     }
 
     private static func firstStepIndex(of route: NavRoute) -> Int {
@@ -564,6 +588,7 @@ final class NavigationEngine: NSObject, ObservableObject {
 
         isOffRoute = true
         offRouteMeters = Int(dist.rounded())
+        onStateChange?()
 
         guard !isRerouting, let dest = activeDestination else { return }
         offRouteStreak += 1
@@ -640,7 +665,7 @@ extension NavigationEngine: CLLocationManagerDelegate {
 
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let latest = locations.last else { return }
-        Task { @MainActor in
+        Self.runOnMain { [self] in
             guard !isSimulating else { return }
             userLocation = latest
             if errorMessage?.hasPrefix("GPS error") == true
@@ -664,13 +689,14 @@ extension NavigationEngine: CLLocationManagerDelegate {
                 updateCurrentStep()
                 maybeReroute(from: latest)
             }
+            onStateChange?()
         }
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateHeading newHeading: CLHeading) {
         let raw = newHeading.trueHeading >= 0 ? newHeading.trueHeading : newHeading.magneticHeading
         guard raw >= 0 else { return }
-        Task { @MainActor in
+        Self.runOnMain { [self] in
             guard !isSimulating else { return }
             if let current = smoothedCompassHeading {
                 smoothedCompassHeading = CompassMath.smoothAzimuthDegrees(current: current, target: raw)
@@ -678,10 +704,14 @@ extension NavigationEngine: CLLocationManagerDelegate {
                 smoothedCompassHeading = raw
             }
 
+            let prevHeading = headingDegrees
             if northUpLocked {
                 headingDegrees = 0
             } else if currentSpeedMs < NavilConstants.compassMaxSpeedMs || travelMode.isOnFoot || !hasCourse {
                 headingDegrees = smoothedCompassHeading ?? raw
+            }
+            if headingDegrees != prevHeading {
+                onStateChange?()
             }
         }
     }
