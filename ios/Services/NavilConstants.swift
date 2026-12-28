@@ -22,12 +22,12 @@ enum NavilConstants {
     static let turnNearbyMeters = 30.0
     static let turnPassedMarginMeters = 10.0
 
-    static let mapRefreshMeters = 5.0
+    static let mapRefreshMeters = 3.0
     // Every 360 bytes of JPEG add one 110 ms chunk to the upload.
     static let mapMaxBytes = 2_000
     static let mapRefreshHeadingDegrees = 10.0
     static let mapRefreshInterval: TimeInterval = 5.0
-    static let mapMinInterval: TimeInterval = 1.0
+    static let mapMinInterval: TimeInterval = 0.5
 
     static let streamIntervalNanoseconds: UInt64 = 800_000_000
 
