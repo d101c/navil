@@ -79,7 +79,7 @@ final class BandStreamController {
     }
 
     private var autoScreenOff: Bool {
-        UserDefaults.standard.object(forKey: "auto_screen_off") as? Bool ?? true
+        UserDefaults.standard.object(forKey: "auto_screen_off") as? Bool ?? false
     }
 
     func run() async {
@@ -354,13 +354,8 @@ final class BandStreamController {
             || elapsed >= NavilConstants.mapRefreshInterval
             || lastMapOrientation != orientation else { return }
 
-        lastMapLocation = loc
-        lastMapDate = Date()
-        lastMapOrientation = orientation
-        lastMapHeading = heading
-        lastMapManeuver = maneuver
-        lastMapRouteId = routeId
-        let isLandscape = orientation == "landscape"
+        let currentOrientation = orientation
+        let isLandscape = currentOrientation == "landscape"
 
         let zoom = UserDefaults.standard.object(forKey: "band_map_zoom") as? Int ?? NavilConstants.bandMapZoomDefault
         let jpeg = await MapFrameRenderer.renderDarkSegmentMap(
@@ -377,5 +372,12 @@ final class BandStreamController {
         }
         bleManager.latestDarkMapImage = UIImage(data: jpeg)
         await bleManager.sendNavFrame(jpegData: jpeg)
+        guard !Task.isCancelled, bleManager.isAuthenticated else { return }
+        lastMapLocation = loc
+        lastMapDate = Date()
+        lastMapOrientation = currentOrientation
+        lastMapHeading = heading
+        lastMapManeuver = maneuver
+        lastMapRouteId = routeId
     }
 }

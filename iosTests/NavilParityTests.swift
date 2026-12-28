@@ -194,7 +194,7 @@ final class NavilParityTests: XCTestCase {
             vibrateMode: nil
         ))
 
-        // Sleeps once 10 s grace elapses while still > 120 m from turn.
+        // Sleeps once 10 s grace elapses while still > 200 m from turn.
         XCTAssertTrue(policy.shouldSleep(
             now: t0.addingTimeInterval(10.0),
             autoScreenOff: true,
@@ -205,7 +205,7 @@ final class NavilParityTests: XCTestCase {
             vibrateMode: nil
         ))
 
-        // Wakes immediately at <= 120 m before turn.
+        // Wakes immediately at <= 200 m before turn.
         let tTurn = t0.addingTimeInterval(25.0)
         XCTAssertFalse(policy.shouldSleep(
             now: tTurn,
