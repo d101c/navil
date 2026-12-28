@@ -16,7 +16,8 @@ struct NavilPalette {
     var teal: Color { pick(dark: 0x14B8A6, light: 0x0F766E) }
     var tealSoft: Color { pick(dark: 0x112E2B, light: 0xE6F4F2) }
     var onTeal: Color { pick(dark: 0x09090B, light: 0xFFFFFF) }
-    var danger: Color { pick(dark: 0xEF4444, light: 0xDC2626) }
+    var danger: Color { Color(hex: 0xDC2626) }
+    var dangerText: Color { pick(dark: 0xF87171, light: 0xB91C1C) }
     var dangerSoft: Color { pick(dark: 0x2B1416, light: 0xFEF2F2) }
     var warning: Color { pick(dark: 0xF59E0B, light: 0xB45309) }
 
@@ -199,7 +200,7 @@ struct NavilDangerButtonStyle: ButtonStyle {
         let compact: Bool
 
         var body: some View {
-            let fg: Color = prominent ? .white : palette.danger
+            let fg: Color = prominent ? .white : palette.dangerText
             let bg: Color = prominent
                 ? palette.danger.opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1.0) : 0.45)
                 : palette.dangerSoft.opacity(isEnabled ? (configuration.isPressed ? 0.75 : 1.0) : 0.5)
