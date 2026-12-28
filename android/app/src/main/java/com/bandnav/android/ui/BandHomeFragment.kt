@@ -53,6 +53,7 @@ class BandHomeFragment : Fragment() {
         binding.autoScreenOffSwitch.isChecked = app.preferences.autoScreenOff
         binding.voiceGuidanceSwitch.isChecked = app.preferences.voiceGuidanceEnabled
         binding.universalNotifSwitch.isChecked = app.preferences.universalNotifEnabled
+        binding.callSyncSwitch.isChecked = app.preferences.callSyncEnabled
         binding.arrowsOnlySwitch.isChecked = app.preferences.arrowsOnly
         binding.directionalBuzzSwitch.isChecked = app.preferences.directionalVibration
         updateOrientationPills(app.preferences.bandOrientation)
@@ -101,6 +102,10 @@ class BandHomeFragment : Fragment() {
 
         binding.universalNotifSwitch.setOnCheckedChangeListener { _, checked ->
             app.preferences.universalNotifEnabled = checked
+        }
+
+        binding.callSyncSwitch.setOnCheckedChangeListener { _, checked ->
+            app.preferences.callSyncEnabled = checked
         }
 
         binding.arrowsOnlySwitch.setOnCheckedChangeListener { _, checked ->
@@ -562,7 +567,17 @@ class BandHomeFragment : Fragment() {
                 }
                 canvas.drawPath(head, fill)
             }
-            TurnManeuver.SLIGHT_RIGHT -> {
+            TurnManeuver.SLIGHT_LEFT, TurnManeuver.KEEP_LEFT, TurnManeuver.FORK_LEFT -> {
+                canvas.drawLine(cx + r * 0.3f, cy + r, cx - r * 0.45f, cy - r * 0.45f, paint)
+                val head = Path().apply {
+                    moveTo(cx - r * 0.85f, cy - r * 0.85f)
+                    lineTo(cx + r * 0.05f, cy - r * 0.65f)
+                    lineTo(cx - r * 0.65f, cy + r * 0.05f)
+                    close()
+                }
+                canvas.drawPath(head, fill)
+            }
+            TurnManeuver.SLIGHT_RIGHT, TurnManeuver.KEEP_RIGHT, TurnManeuver.FORK_RIGHT -> {
                 canvas.drawLine(cx - r * 0.3f, cy + r, cx + r * 0.45f, cy - r * 0.45f, paint)
                 val head = Path().apply {
                     moveTo(cx + r * 0.85f, cy - r * 0.85f)
@@ -572,12 +587,36 @@ class BandHomeFragment : Fragment() {
                 }
                 canvas.drawPath(head, fill)
             }
-            TurnManeuver.SLIGHT_LEFT -> {
-                canvas.drawLine(cx + r * 0.3f, cy + r, cx - r * 0.45f, cy - r * 0.45f, paint)
+            TurnManeuver.SHARP_LEFT -> {
+                canvas.drawLine(cx + r * 0.4f, cy + r, cx + r * 0.4f, cy - r * 0.3f, paint)
+                canvas.drawLine(cx + r * 0.4f, cy - r * 0.3f, cx - r * 0.4f, cy + r * 0.3f, paint)
                 val head = Path().apply {
-                    moveTo(cx - r * 0.85f, cy - r * 0.85f)
-                    lineTo(cx + r * 0.05f, cy - r * 0.65f)
-                    lineTo(cx - r * 0.65f, cy + r * 0.05f)
+                    moveTo(cx - r * 0.85f, cy + r * 0.65f)
+                    lineTo(cx - r * 0.55f, cy - r * 0.2f)
+                    lineTo(cx + r * 0.05f, cy + r * 0.45f)
+                    close()
+                }
+                canvas.drawPath(head, fill)
+            }
+            TurnManeuver.SHARP_RIGHT -> {
+                canvas.drawLine(cx - r * 0.4f, cy + r, cx - r * 0.4f, cy - r * 0.3f, paint)
+                canvas.drawLine(cx - r * 0.4f, cy - r * 0.3f, cx + r * 0.4f, cy + r * 0.3f, paint)
+                val head = Path().apply {
+                    moveTo(cx + r * 0.85f, cy + r * 0.65f)
+                    lineTo(cx + r * 0.55f, cy - r * 0.2f)
+                    lineTo(cx - r * 0.05f, cy + r * 0.45f)
+                    close()
+                }
+                canvas.drawPath(head, fill)
+            }
+            TurnManeuver.ROUNDABOUT -> {
+                canvas.drawCircle(cx, cy - r * 0.05f, r * 0.45f, paint)
+                canvas.drawLine(cx, cy + r, cx, cy + r * 0.4f, paint)
+                canvas.drawLine(cx, cy - r * 0.5f, cx, cy - r * 0.85f, paint)
+                val head = Path().apply {
+                    moveTo(cx, cy - r)
+                    lineTo(cx - r * 0.35f, cy - r * 0.55f)
+                    lineTo(cx + r * 0.35f, cy - r * 0.55f)
                     close()
                 }
                 canvas.drawPath(head, fill)
@@ -646,6 +685,7 @@ class BandHomeFragment : Fragment() {
             _binding?.autoScreenOffSwitch?.isChecked = app.preferences.autoScreenOff
             _binding?.voiceGuidanceSwitch?.isChecked = app.preferences.voiceGuidanceEnabled
             _binding?.universalNotifSwitch?.isChecked = app.preferences.universalNotifEnabled
+            _binding?.callSyncSwitch?.isChecked = app.preferences.callSyncEnabled
         }
     }
 

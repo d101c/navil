@@ -20,6 +20,8 @@ struct NavigationTabView: View {
     @State private var isRenderingFrame: Bool = false
     @State private var showFavoritesSheet: Bool = false
     @State private var showRecentsSheet: Bool = false
+    @State private var showTripHistorySheet: Bool = false
+    @State private var lastSavedTripMessage: String?
     @State private var placeHintMessage: String?
 
     var body: some View {
@@ -255,6 +257,14 @@ struct NavigationTabView: View {
                                             Text(step.formattedDistance)
                                                 .font(.title3.bold())
                                                 .foregroundStyle(.white)
+                                            if step.roundaboutExit > 0 {
+                                                Text("Exit \(step.roundaboutExit)")
+                                                    .font(.caption2.bold())
+                                                    .padding(.horizontal, 6)
+                                                    .padding(.vertical, 2)
+                                                    .background(Color.teal, in: Capsule())
+                                                    .foregroundStyle(.white)
+                                            }
                                             Text(hudStatus.isEmpty ? "" : "· \(hudStatus)")
                                                 .font(.caption.bold())
                                                 .foregroundStyle(navEngine.isOffRoute ? Color.red : Color.teal)
@@ -264,6 +274,20 @@ struct NavigationTabView: View {
                                             .font(.caption)
                                             .foregroundStyle(.white.opacity(0.9))
                                             .lineLimit(1)
+                                        if let next = navEngine.nextStep {
+                                            HStack(spacing: 4) {
+                                                Text("Then")
+                                                    .font(.caption2.bold())
+                                                    .foregroundStyle(.white.opacity(0.7))
+                                                Image(systemName: next.maneuver.systemImageName)
+                                                    .font(.caption2.bold())
+                                                    .foregroundStyle(.teal)
+                                                Text("\(next.formattedDistance) · \(next.streetName)")
+                                                    .font(.caption2)
+                                                    .foregroundStyle(.white.opacity(0.8))
+                                                    .lineLimit(1)
+                                            }
+                                        }
                                     }
                                     Spacer()
                                     if let activePlace = navEngine.activeDestinationPlace {
@@ -285,17 +309,54 @@ struct NavigationTabView: View {
                             .background(Color.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 16))
                         }
 
-                        HStack(spacing: 10) {
+                        if let msg = lastSavedTripMessage {
+                            Text(msg)
+                                .font(.caption2.bold())
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(Color.teal.opacity(0.9), in: Capsule())
+                        }
+
+                        HStack(spacing: 8) {
                             Button {
                                 showBandPreview = true
                                 Task { await refreshBandFrame() }
                             } label: {
-                                Label("Preview Mi Band 9", systemImage: "rectangle.portrait.fill")
+                                Label("Preview", systemImage: "rectangle.portrait.fill")
                                     .frame(maxWidth: .infinity)
                             }
                             .buttonStyle(.borderedProminent)
 
-                            Button(navEngine.isSimulating ? "Stop Sim" : "Simulate") {
+                            Button {
+                                if navEngine.isRecordingTrip {
+                                    if let saved = navEngine.stopTripRecording() {
+                                        lastSavedTripMessage = String(format: "Saved %.2f km trip", saved.distanceMeters / 1000.0)
+                                    } else {
+                                        lastSavedTripMessage = "Trip too short to save"
+                                    }
+                                } else {
+                                    lastSavedTripMessage = nil
+                                    navEngine.startTripRecording()
+                                }
+                            } label: {
+                                Label(
+                                    navEngine.isRecordingTrip ? "Stop Rec" : "Record",
+                                    systemImage: navEngine.isRecordingTrip ? "stop.circle.fill" : "record.circle"
+                                )
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(navEngine.isRecordingTrip ? .red : .orange)
+
+                            Button {
+                                showTripHistorySheet = true
+                            } label: {
+                                Image(systemName: "clock.arrow.circlepath")
+                            }
+                            .buttonStyle(.bordered)
+                            .accessibilityLabel("Trip history")
+
+                            Button(navEngine.isSimulating ? "Stop Sim" : "Sim") {
                                 if navEngine.isSimulating {
                                     navEngine.stopSimulation()
                                 } else {
@@ -361,6 +422,9 @@ struct NavigationTabView: View {
                         }
                     }
                 )
+            }
+            .sheet(isPresented: $showTripHistorySheet) {
+                TripHistoryView(store: navEngine.tripHistory)
             }
         }
     }

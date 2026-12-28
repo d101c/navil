@@ -24,15 +24,33 @@ data class ExternalNavState(
  * and forwards parsed distance/maneuver data to BandNavApplication for streaming to Mi Band 9.
  */
 class GoogleMapsNotificationListener : NotificationListenerService() {
+    private val activeCalls = mutableMapOf<String, CallNotificationInfo>()
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        if (sbn == null || sbn.packageName != MAPS_PACKAGE) return
+        if (sbn == null) return
         val app = application as? BandNavApplication ?: return
-        if (!app.preferences.googleMapsBridge) return
-
         val extras = sbn.notification.extras ?: return
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
+
+        if (sbn.packageName != MAPS_PACKAGE) {
+            if (!app.preferences.callSyncEnabled) return
+            val info = CallNotificationParser.parsePosted(
+                packageName = sbn.packageName,
+                category = sbn.notification.category,
+                title = title,
+                text = text
+            ) ?: return
+            val key = sbn.key ?: "${sbn.packageName}:${sbn.id}"
+            val prev = activeCalls[key]
+            if (prev?.caller == info.caller && prev.app == info.app) return
+            activeCalls[key] = info
+            app.onCallAlert("ringing", info.caller, info.app)
+            return
+        }
+
+        if (!app.preferences.googleMapsBridge) return
+
         val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty()
         val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString().orEmpty()
         val primaryInfo = extras.getCharSequence("android.ongoingActivityNoti.primaryInfo")?.toString().orEmpty()
@@ -58,9 +76,15 @@ class GoogleMapsNotificationListener : NotificationListenerService() {
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
-        if (sbn == null || sbn.packageName != MAPS_PACKAGE) return
+        if (sbn == null) return
         val app = application as? BandNavApplication ?: return
-        app.updateExternalNav(ExternalNavState(active = false))
+        if (sbn.packageName == MAPS_PACKAGE) {
+            app.updateExternalNav(ExternalNavState(active = false))
+            return
+        }
+        val key = sbn.key ?: "${sbn.packageName}:${sbn.id}"
+        val removed = activeCalls.remove(key) ?: return
+        app.onCallAlert("end", removed.caller, removed.app)
     }
 
     companion object {
@@ -95,8 +119,15 @@ class GoogleMapsNotificationListener : NotificationListenerService() {
             return when {
                 lower.contains("u-turn") || lower.contains("u turn") || lower.contains("putar balik") || lower.contains("balik arah") -> TurnManeuver.U_TURN
                 lower.contains("arrive") || lower.contains("tiba") || lower.contains("sampai") || lower.contains("tujuan") -> TurnManeuver.ARRIVE
-                lower.contains("slight left") || lower.contains("agak kiri") || lower.contains("serong kiri") || lower.contains("keep left") || lower.contains("tetap di kiri") -> TurnManeuver.SLIGHT_LEFT
-                lower.contains("slight right") || lower.contains("agak kanan") || lower.contains("serong kanan") || lower.contains("keep right") || lower.contains("tetap di kanan") -> TurnManeuver.SLIGHT_RIGHT
+                lower.contains("roundabout") || lower.contains("rotary") || lower.contains("bundaran") -> TurnManeuver.ROUNDABOUT
+                lower.contains("sharp left") || lower.contains("tajam kiri") || lower.contains("belok tajam ke kiri") -> TurnManeuver.SHARP_LEFT
+                lower.contains("sharp right") || lower.contains("tajam kanan") || lower.contains("belok tajam ke kanan") -> TurnManeuver.SHARP_RIGHT
+                lower.contains("fork left") || lower.contains("simpang kiri") -> TurnManeuver.FORK_LEFT
+                lower.contains("fork right") || lower.contains("simpang kanan") -> TurnManeuver.FORK_RIGHT
+                lower.contains("keep left") || lower.contains("tetap di kiri") -> TurnManeuver.KEEP_LEFT
+                lower.contains("keep right") || lower.contains("tetap di kanan") -> TurnManeuver.KEEP_RIGHT
+                lower.contains("slight left") || lower.contains("agak kiri") || lower.contains("serong kiri") -> TurnManeuver.SLIGHT_LEFT
+                lower.contains("slight right") || lower.contains("agak kanan") || lower.contains("serong kanan") -> TurnManeuver.SLIGHT_RIGHT
                 lower.contains("left") || lower.contains("kiri") -> TurnManeuver.TURN_LEFT
                 lower.contains("right") || lower.contains("kanan") -> TurnManeuver.TURN_RIGHT
                 else -> TurnManeuver.STRAIGHT

@@ -4,6 +4,8 @@ import com.bandnav.android.service.TileRepository
 import android.app.Application
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.BatteryManager
+import com.bandnav.android.data.TripRecorder
 import com.bandnav.android.model.GeoCoord
 import com.bandnav.android.model.TurnManeuver
 import com.bandnav.android.model.formatDistanceMeters
@@ -54,9 +56,34 @@ class BandNavApplication : Application() {
     private var speedLimitJob: Job? = null
     @Volatile private var autoSpeedLimitKmh: Int = 0
     @Volatile private var lastSpeedLimitLookupCoord: GeoCoord? = null
+    @Volatile private var lastBatteryReadMs: Long = 0L
+    @Volatile private var cachedBatteryPct: Int = -1
+    private var batteryManager: BatteryManager? = null
 
     fun resetMapSync() {
         darkMapPolicy.reset()
+    }
+
+    fun onCallAlert(state: String, caller: String, app: String) {
+        if (!preferences.callSyncEnabled || !sppClient.isAuthenticated || sppClient.isInstallingRpk) return
+        appScope.launch {
+            sppClient.sendCallAlert(state = state, caller = caller, app = app) { msg ->
+                bleManager.logExternal(msg)
+            }
+        }
+    }
+
+    private fun readPhoneBatteryPct(nowMs: Long = System.currentTimeMillis()): Int {
+        if (nowMs - lastBatteryReadMs < 30_000L && lastBatteryReadMs != 0L) {
+            return cachedBatteryPct
+        }
+        val bm = batteryManager ?: return -1
+        val raw = runCatching { bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) }.getOrDefault(-1)
+        val pct = if (raw in 0..100) raw else -1
+        cachedBatteryPct = pct
+        lastBatteryReadMs = nowMs
+        navigationRepository.updatePhoneBattery(pct)
+        return pct
     }
     private val _externalNavState = MutableStateFlow(ExternalNavState())
     val externalNavState: StateFlow<ExternalNavState> = _externalNavState.asStateFlow()
@@ -92,12 +119,14 @@ class BandNavApplication : Application() {
         }
         preferences = BandPreferences(this)
         preferences.applyAppTheme()
+        batteryManager = getSystemService(BatteryManager::class.java)
         bleManager = MiBandBleManager(this)
         navigationRepository = NavigationRepository(
             context = this,
             preferences = preferences,
             repoScope = appScope,
-            onLog = { msg -> bleManager.logExternal(msg) }
+            onLog = { msg -> bleManager.logExternal(msg) },
+            onLocationUpdate = { loc -> if (TripRecorder.isRecording) TripRecorder.onLocation(loc) }
         )
         sppClient = MiBandSppClient(this)
         sppClient.onBandCommand = { action -> handleBandCommand(action) }
@@ -173,6 +202,9 @@ class BandNavApplication : Application() {
                             vibrate = vibMode.isNotEmpty(),
                             vibrateMode = vibMode,
                             orientation = preferences.bandOrientation,
+                            ttsMuted = !preferences.voiceGuidanceEnabled,
+                            phoneBat = readPhoneBatteryPct(),
+                            gpsOk = state.gpsOk,
                             onLog = { msg -> bleManager.logExternal(msg) }
                         )
                         if (serviceRunning) {
@@ -278,6 +310,7 @@ class BandNavApplication : Application() {
                             darkMapPolicy.reset()
                         }
                         wasSleeping = shouldSleep
+                        val nextStep = state.nextStep
                         suspend fun sendVector() = sppClient.sendNavVector(
                             speedKmh = displaySpeed,
                             distance = displayDist,
@@ -293,6 +326,12 @@ class BandNavApplication : Application() {
                             unit = unitLabel,
                             overspeed = isOverspeed,
                             arrowsOnly = arrowsOnly,
+                            roundaboutExit = navStep.roundaboutExit,
+                            nextManeuver = nextStep?.maneuver?.name.orEmpty(),
+                            nextDistance = nextStep?.let { formatDistanceMeters(it.distanceMeters, imperial) }.orEmpty(),
+                            ttsMuted = !preferences.voiceGuidanceEnabled,
+                            phoneBat = readPhoneBatteryPct(nowMs),
+                            gpsOk = state.gpsOk,
                             onLog = { msg -> bleManager.logExternal(msg) }
                         )
                         suspend fun sendMap() = sendDarkMapIfNeeded(
@@ -338,13 +377,20 @@ class BandNavApplication : Application() {
                         orientation = preferences.bandOrientation,
                         unit = unitLabel,
                         arrowsOnly = preferences.arrowsOnly,
+                        ttsMuted = !preferences.voiceGuidanceEnabled,
+                        phoneBat = readPhoneBatteryPct(),
+                        gpsOk = state.gpsOk,
                         onLog = { msg -> bleManager.logExternal(msg) }
                     )
                     wasStreaming = true
                 } else {
                     mapJob?.cancel()
                     if (wasStreaming && sppClient.isAuthenticated) {
-                        sppClient.sendNavIdle { msg -> bleManager.logExternal(msg) }
+                        sppClient.sendNavIdle(
+                            phoneBat = readPhoneBatteryPct(),
+                            gpsOk = state.gpsOk,
+                            onLog = { msg -> bleManager.logExternal(msg) }
+                        )
                     }
                     wasStreaming = false
                     wasSleeping = false
@@ -430,6 +476,22 @@ class BandNavApplication : Application() {
                 preferences.arrowsOnly = next
                 if (!next) darkMapPolicy.reset()
                 bleManager.logExternal("Band command: arrows-only -> $next")
+            }
+            "stop_nav" -> {
+                appScope.launch(Dispatchers.Main.immediate) {
+                    navigationRepository.stopNavigation()
+                }
+                bleManager.logExternal("Band command: stop navigation")
+            }
+            "toggle_tts_mute" -> {
+                val nextVoiceEnabled = !preferences.voiceGuidanceEnabled
+                preferences.voiceGuidanceEnabled = nextVoiceEnabled
+                if (!nextVoiceEnabled) voiceGuidance.stop()
+                bleManager.logExternal("Band command: ttsMuted -> ${!nextVoiceEnabled}")
+            }
+            "skip_waypoint" -> {
+                appScope.launch { navigationRepository.skipNextWaypoint() }
+                bleManager.logExternal("Band command: skip waypoint")
             }
         }
     }

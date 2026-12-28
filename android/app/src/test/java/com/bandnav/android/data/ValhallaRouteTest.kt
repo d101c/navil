@@ -28,11 +28,85 @@ class ValhallaRouteTest {
     @Test
     fun mapsManeuverTypes() {
         assertEquals(TurnManeuver.TURN_RIGHT, TurnManeuver.fromValhalla(10))
+        assertEquals(TurnManeuver.SHARP_RIGHT, TurnManeuver.fromValhalla(11))
+        assertEquals(TurnManeuver.SHARP_LEFT, TurnManeuver.fromValhalla(14))
         assertEquals(TurnManeuver.TURN_LEFT, TurnManeuver.fromValhalla(15))
-        assertEquals(TurnManeuver.SLIGHT_LEFT, TurnManeuver.fromValhalla(24))
+        assertEquals(TurnManeuver.SLIGHT_RIGHT, TurnManeuver.fromValhalla(9))
+        assertEquals(TurnManeuver.SLIGHT_LEFT, TurnManeuver.fromValhalla(16))
+        assertEquals(TurnManeuver.KEEP_RIGHT, TurnManeuver.fromValhalla(18))
+        assertEquals(TurnManeuver.KEEP_LEFT, TurnManeuver.fromValhalla(19))
+        assertEquals(TurnManeuver.FORK_RIGHT, TurnManeuver.fromValhalla(20))
+        assertEquals(TurnManeuver.FORK_LEFT, TurnManeuver.fromValhalla(21))
+        assertEquals(TurnManeuver.KEEP_RIGHT, TurnManeuver.fromValhalla(23))
+        assertEquals(TurnManeuver.KEEP_LEFT, TurnManeuver.fromValhalla(24))
+        assertEquals(TurnManeuver.ROUNDABOUT, TurnManeuver.fromValhalla(26))
+        assertEquals(TurnManeuver.ROUNDABOUT, TurnManeuver.fromValhalla(27))
         assertEquals(TurnManeuver.U_TURN, TurnManeuver.fromValhalla(13))
         assertEquals(TurnManeuver.ARRIVE, TurnManeuver.fromValhalla(4))
         assertEquals(TurnManeuver.STRAIGHT, TurnManeuver.fromValhalla(8))
+
+        assertEquals(TurnManeuver.ROUNDABOUT, TurnManeuver.fromOsrm("roundabout", "right"))
+        assertEquals(TurnManeuver.ROUNDABOUT, TurnManeuver.fromOsrm("rotary", null))
+        assertEquals(TurnManeuver.SHARP_LEFT, TurnManeuver.fromOsrm("turn", "sharp left"))
+        assertEquals(TurnManeuver.SHARP_RIGHT, TurnManeuver.fromOsrm("turn", "sharp right"))
+        assertEquals(TurnManeuver.FORK_LEFT, TurnManeuver.fromOsrm("fork", "left"))
+        assertEquals(TurnManeuver.FORK_RIGHT, TurnManeuver.fromOsrm("fork", "right"))
+        assertEquals(TurnManeuver.KEEP_LEFT, TurnManeuver.fromOsrm("off ramp", "slight left"))
+        assertEquals(TurnManeuver.KEEP_RIGHT, TurnManeuver.fromOsrm("on ramp", "slight right"))
+    }
+
+    @Test
+    fun parsesRoundaboutExitFromValhallaAndOsrm() = runTest {
+        val p0 = GeoCoord(-6.2088, 106.8456)
+        val p1 = GeoCoord(-6.2000, 106.8400)
+        val shape = encodePolyline6(listOf(p0, p1))
+        val valhallaJson = JSONObject().put(
+            "trip",
+            JSONObject()
+                .put("summary", JSONObject().put("length", 1.0).put("time", 120.0))
+                .put(
+                    "legs",
+                    org.json.JSONArray().put(
+                        JSONObject()
+                            .put("shape", shape)
+                            .put(
+                                "maneuvers",
+                                org.json.JSONArray().put(
+                                    maneuverJson(type = 26, lengthKm = 0.5, street = "Bundaran HI", beginIdx = 0)
+                                        .put("roundabout_exit_count", 3)
+                                )
+                            )
+                    )
+                )
+        ).toString()
+
+        val vRoute = ValhallaRoute.parse(valhallaJson, "HI")
+        assertEquals(TurnManeuver.ROUNDABOUT, vRoute.steps[0].maneuver)
+        assertEquals(3, vRoute.steps[0].roundaboutExit)
+
+        val osrmService = RoutingService(
+            httpPost = { _, _ -> throw IOException("Valhalla down") },
+            httpGet = {
+                """
+                {
+                  "routes": [{
+                    "distance": 800.0,
+                    "duration": 90.0,
+                    "geometry": {"coordinates": [[106.8456, -6.2088], [106.8400, -6.2000]]},
+                    "legs": [{
+                      "steps": [
+                        {"distance": 500.0, "name": "Bundaran HI", "maneuver": {"type": "roundabout", "modifier": "right", "exit": 2, "location": [106.8456, -6.2088]}},
+                        {"distance": 0.0, "name": "", "maneuver": {"type": "arrive", "location": [106.8400, -6.2000]}}
+                      ]
+                    }]
+                  }]
+                }
+                """.trimIndent()
+            }
+        )
+        val oRoute = osrmService.calculateRoute(p0, p1, "HI", TravelMode.CAR)
+        assertEquals(TurnManeuver.ROUNDABOUT, oRoute.steps[0].maneuver)
+        assertEquals(2, oRoute.steps[0].roundaboutExit)
     }
 
     @Test

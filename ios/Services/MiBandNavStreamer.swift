@@ -13,6 +13,8 @@ final class MiBandNavStreamer {
         self.link = link
     }
 
+    private static let cmdActionRegex = try? NSRegularExpression(pattern: #""action"\s*:\s*"([a-z_]+)""#)
+
     static func buildVectorPayload(
         speedKmh: Int,
         distance: String,
@@ -27,7 +29,13 @@ final class MiBandNavStreamer {
         offRoute: Bool = false,
         unit: String = "km/h",
         overspeed: Bool = false,
-        arrowsOnly: Bool = false
+        arrowsOnly: Bool = false,
+        roundaboutExit: Int = 0,
+        nextManeuver: String = "",
+        nextDistance: String = "",
+        phoneBat: Int = -1,
+        gpsOk: Bool = false,
+        ttsMuted: Bool = false
     ) -> [String: Any] {
         let vibValue: Any = vibrateMode ?? (vibrate ? "short" : false)
         var obj: [String: Any] = [
@@ -42,7 +50,10 @@ final class MiBandNavStreamer {
             "offRoute": offRoute,
             "unit": unit,
             "overspeed": overspeed,
-            "arrowsOnly": arrowsOnly
+            "arrowsOnly": arrowsOnly,
+            "phoneBat": phoneBat,
+            "gpsOk": gpsOk,
+            "ttsMuted": ttsMuted
         ]
         if !statusText.isEmpty {
             obj["statusText"] = statusText
@@ -50,7 +61,47 @@ final class MiBandNavStreamer {
         if progress >= 0 {
             obj["progress"] = progress
         }
+        if roundaboutExit > 0 {
+            obj["roundaboutExit"] = roundaboutExit
+        }
+        if !nextManeuver.isEmpty {
+            obj["nextManeuver"] = nextManeuver
+        }
+        if !nextDistance.isEmpty {
+            obj["nextDistance"] = nextDistance
+        }
         return obj
+    }
+
+    static func buildIdlePayload(phoneBat: Int = -1, gpsOk: Bool = false) -> [String: Any] {
+        [
+            "type": "idle",
+            "phoneBat": phoneBat,
+            "gpsOk": gpsOk
+        ]
+    }
+
+    static func buildCallPayload(state: String, caller: String, app: String) -> [String: Any] {
+        [
+            "type": "call",
+            "state": state,
+            "caller": caller,
+            "app": app
+        ]
+    }
+
+    static func extractBandCommandAction(from decodedData: Data) -> String? {
+        guard let text = String(data: decodedData, encoding: .utf8),
+              text.contains("\"cmd\""),
+              let regex = cmdActionRegex else {
+            return nil
+        }
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        guard let match = regex.firstMatch(in: text, options: [], range: range),
+              let actionRange = Range(match.range(at: 1), in: text) else {
+            return nil
+        }
+        return String(text[actionRange])
     }
 
     static func dedupSignature(
@@ -65,9 +116,15 @@ final class MiBandNavStreamer {
         offRoute: Bool,
         unit: String = "km/h",
         overspeed: Bool = false,
-        arrowsOnly: Bool = false
+        arrowsOnly: Bool = false,
+        roundaboutExit: Int = 0,
+        nextManeuver: String = "",
+        nextDistance: String = "",
+        phoneBat: Int = -1,
+        gpsOk: Bool = false,
+        ttsMuted: Bool = false
     ) -> String {
-        "\(speedKmh)|\(distance)|\(street)|\(maneuver)|\(orientation)|\(statusText)|\(progress)|\(sleep)|\(offRoute)|\(unit)|\(overspeed)|\(arrowsOnly)"
+        "\(speedKmh)|\(distance)|\(street)|\(maneuver)|\(orientation)|\(statusText)|\(progress)|\(sleep)|\(offRoute)|\(unit)|\(overspeed)|\(arrowsOnly)|\(roundaboutExit)|\(nextManeuver)|\(nextDistance)|\(phoneBat)|\(gpsOk)|\(ttsMuted)"
     }
 
     func sendNavVector(
@@ -85,7 +142,13 @@ final class MiBandNavStreamer {
         offRoute: Bool = false,
         unit: String = "km/h",
         overspeed: Bool = false,
-        arrowsOnly: Bool = false
+        arrowsOnly: Bool = false,
+        roundaboutExit: Int = 0,
+        nextManeuver: String = "",
+        nextDistance: String = "",
+        phoneBat: Int = -1,
+        gpsOk: Bool = false,
+        ttsMuted: Bool = false
     ) {
         guard link.isAuthenticated, !link.isInstallingRpk else {
             if !link.isAuthenticated { link.connectDirectly() }
@@ -110,7 +173,13 @@ final class MiBandNavStreamer {
             offRoute: offRoute,
             unit: unit,
             overspeed: overspeed,
-            arrowsOnly: arrowsOnly
+            arrowsOnly: arrowsOnly,
+            roundaboutExit: roundaboutExit,
+            nextManeuver: nextManeuver,
+            nextDistance: nextDistance,
+            phoneBat: phoneBat,
+            gpsOk: gpsOk,
+            ttsMuted: ttsMuted
         )
         if !vibrate && state == lastVector && Date().timeIntervalSince(lastVectorDate) < 5 { return }
         lastVector = state
@@ -133,21 +202,37 @@ final class MiBandNavStreamer {
             offRoute: offRoute,
             unit: unit,
             overspeed: overspeed,
-            arrowsOnly: arrowsOnly
+            arrowsOnly: arrowsOnly,
+            roundaboutExit: roundaboutExit,
+            nextManeuver: nextManeuver,
+            nextDistance: nextDistance,
+            phoneBat: phoneBat,
+            gpsOk: gpsOk,
+            ttsMuted: ttsMuted
         )
         guard let json = try? JSONSerialization.data(withJSONObject: obj) else { return }
         let msgCmd = MiWearProtocol.buildThirdPartyMessage(packageName: packageName, fingerprint: fp, content: json)
         link.sendEncryptedCommand(msgCmd)
     }
 
-    func sendNavIdle(packageName: String = NavilConstants.bandPackage) {
+    func sendNavIdle(packageName: String = NavilConstants.bandPackage, phoneBat: Int = -1, gpsOk: Bool = false) {
         link.latestDarkMapImage = nil
         lastVector = ""
         guard link.isAuthenticated, !link.isInstallingRpk, let fp = link.appFingerprints[packageName] else { return }
-        guard let json = try? JSONSerialization.data(withJSONObject: ["type": "idle"]) else { return }
+        let obj = Self.buildIdlePayload(phoneBat: phoneBat, gpsOk: gpsOk)
+        guard let json = try? JSONSerialization.data(withJSONObject: obj) else { return }
         let msgCmd = MiWearProtocol.buildThirdPartyMessage(packageName: packageName, fingerprint: fp, content: json)
         link.sendEncryptedCommand(msgCmd)
         link.appendLog("Band set to standby.")
+    }
+
+    func sendCallAlert(packageName: String = NavilConstants.bandPackage, state: String, caller: String, app: String) {
+        guard link.isAuthenticated, !link.isInstallingRpk, let fp = link.appFingerprints[packageName] else { return }
+        let obj = Self.buildCallPayload(state: state, caller: caller, app: app)
+        guard let json = try? JSONSerialization.data(withJSONObject: obj) else { return }
+        let msgCmd = MiWearProtocol.buildThirdPartyMessage(packageName: packageName, fingerprint: fp, content: json)
+        link.sendEncryptedCommand(msgCmd)
+        link.appendLog("Call alert (\(state)): \(app) - \(caller)")
     }
 
     func launchBandApp(packageName: String = NavilConstants.bandPackage, uri: String = "/pages/index") {

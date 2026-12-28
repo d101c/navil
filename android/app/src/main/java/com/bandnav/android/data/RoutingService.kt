@@ -128,7 +128,8 @@ class RoutingService(
                             maneuver = maneuver,
                             distanceMeters = step.optDouble("distance", 0.0),
                             streetName = street,
-                            endCoord = GeoCoord(latitude = loc.getDouble(1), longitude = loc.getDouble(0))
+                            endCoord = GeoCoord(latitude = loc.getDouble(1), longitude = loc.getDouble(0)),
+                            roundaboutExit = maneuverObj.optInt("exit", 0).coerceAtLeast(0)
                         )
                     )
                 }

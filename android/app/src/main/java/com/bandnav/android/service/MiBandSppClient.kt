@@ -122,6 +122,12 @@ class MiBandSppClient(context: Context) {
         unit: String = "km/h",
         overspeed: Boolean = false,
         arrowsOnly: Boolean = false,
+        roundaboutExit: Int = 0,
+        nextManeuver: String = "",
+        nextDistance: String = "",
+        ttsMuted: Boolean = false,
+        phoneBat: Int = -1,
+        gpsOk: Boolean = false,
         onLog: (String) -> Unit
     ): AuthReport = withContext(Dispatchers.IO) {
         val (keys, fp) = requireSessionAndFingerprint(packageName, onLog)
@@ -145,8 +151,28 @@ class MiBandSppClient(context: Context) {
                 unit = unit,
                 overspeed = overspeed,
                 arrowsOnly = arrowsOnly,
+                roundaboutExit = roundaboutExit,
+                nextManeuver = nextManeuver,
+                nextDistance = nextDistance,
+                ttsMuted = ttsMuted,
+                phoneBat = phoneBat,
+                gpsOk = gpsOk,
                 onLog = onLog
             )
+        }
+    }
+
+    suspend fun sendCallAlert(
+        packageName: String = BandConstants.BAND_PACKAGE,
+        state: String,
+        caller: String,
+        app: String,
+        onLog: (String) -> Unit
+    ): AuthReport = withContext(Dispatchers.IO) {
+        val (keys, fp) = requireSessionAndFingerprint(packageName, onLog)
+            ?: return@withContext AuthReport(false, "Not authenticated.")
+        streamMutex.withLock {
+            streamer.sendCallAlert(keys, packageName, fp, state, caller, app, onLog)
         }
     }
 
@@ -164,12 +190,14 @@ class MiBandSppClient(context: Context) {
 
     suspend fun sendNavIdle(
         packageName: String = BandConstants.BAND_PACKAGE,
+        phoneBat: Int = -1,
+        gpsOk: Boolean = false,
         onLog: (String) -> Unit
     ): AuthReport = withContext(Dispatchers.IO) {
         val (keys, fp) = requireSessionAndFingerprint(packageName, onLog)
             ?: return@withContext AuthReport(false, "Not authenticated.")
         streamMutex.withLock {
-            streamer.sendIdle(keys, packageName, fp, onLog)
+            streamer.sendIdle(keys, packageName, fp, phoneBat, gpsOk, onLog)
         }
     }
 
@@ -504,7 +532,7 @@ class MiBandSppClient(context: Context) {
     }
 
     internal companion object {
-        private val CMD_ACTION_REGEX = Regex(""""action"\s*:\s*"([a-z_]+)""""")
+        private val CMD_ACTION_REGEX = Regex("\"action\"\\s*:\\s*\"([a-z_]+)\"")
 
         fun extractBandCommandAction(decodedBytes: ByteArray): String? {
             val text = decodedBytes.toString(Charsets.UTF_8)

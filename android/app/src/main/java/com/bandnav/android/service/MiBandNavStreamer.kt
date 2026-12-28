@@ -30,34 +30,44 @@ internal class MiBandNavStreamer(private val transport: MiBandSppTransport) {
         unit: String = "km/h",
         overspeed: Boolean = false,
         arrowsOnly: Boolean = false,
+        roundaboutExit: Int = 0,
+        nextManeuver: String = "",
+        nextDistance: String = "",
+        ttsMuted: Boolean = false,
+        phoneBat: Int = -1,
+        gpsOk: Boolean = false,
         onLog: (String) -> Unit
     ): MiBandSppClient.AuthReport {
         return try {
             // Unchanged HUDs are skipped to spare the band; the periodic resend covers a reopened app.
-            val state = "$speedKmh|$distance|$street|$maneuver|$orientation|$statusText|$progress|$sleep|$offRoute|$unit|$overspeed|$arrowsOnly"
+            val state = "$speedKmh|$distance|$street|$maneuver|$orientation|$statusText|$progress|$sleep|$offRoute|$unit|$overspeed|$arrowsOnly|$roundaboutExit|$nextManeuver|$nextDistance|$ttsMuted|$phoneBat|$gpsOk"
             val now = System.currentTimeMillis()
             if (!vibrate && vibrateMode.isEmpty() && state == lastVector && now - lastVectorMs < 5_000L) {
                 return MiBandSppClient.AuthReport(true, "HUD unchanged")
             }
             markAppConnected(keys, packageName, fingerprint)
 
-            val vibrateValue: Any = if (vibrateMode.isNotEmpty()) vibrateMode else false
-            val json = JSONObject()
-                .put("type", "vec")
-                .put("speed", speedKmh)
-                .put("distance", distance)
-                .put("street", street)
-                .put("maneuver", maneuver)
-                .put("vibrate", vibrateValue)
-                .put("orientation", orientation)
-                .put("sleep", sleep)
-                .put("offRoute", offRoute)
-                .put("unit", unit)
-                .put("overspeed", overspeed)
-                .put("arrowsOnly", arrowsOnly)
-            if (statusText.isNotEmpty()) json.put("statusText", statusText)
-            if (progress >= 0) json.put("progress", progress)
-            val payload = json.toString().toByteArray(Charsets.UTF_8)
+            val payload = buildVectorJson(
+                speedKmh = speedKmh,
+                distance = distance,
+                street = street,
+                maneuver = maneuver,
+                vibrateMode = vibrateMode,
+                orientation = orientation,
+                statusText = statusText,
+                progress = progress,
+                sleep = sleep,
+                offRoute = offRoute,
+                unit = unit,
+                overspeed = overspeed,
+                arrowsOnly = arrowsOnly,
+                roundaboutExit = roundaboutExit,
+                nextManeuver = nextManeuver,
+                nextDistance = nextDistance,
+                ttsMuted = ttsMuted,
+                phoneBat = phoneBat,
+                gpsOk = gpsOk
+            ).toString().toByteArray(Charsets.UTF_8)
 
             transport.sendEncrypted(keys, MiWearProtocol.buildThirdPartyMessage(packageName, fingerprint, payload))
             lastVector = state
@@ -67,6 +77,26 @@ internal class MiBandNavStreamer(private val transport: MiBandSppTransport) {
             MiBandSppClient.AuthReport(true, msg)
         } catch (e: Exception) {
             MiBandSppClient.AuthReport(false, "Failed to send vector map: ${e.message}")
+        }
+    }
+
+    fun sendCallAlert(
+        keys: MiWearProtocol.SessionKeys,
+        packageName: String,
+        fingerprint: ByteArray,
+        state: String,
+        caller: String,
+        app: String,
+        onLog: (String) -> Unit
+    ): MiBandSppClient.AuthReport {
+        return try {
+            val payload = buildCallAlertJson(state, caller, app).toString().toByteArray(Charsets.UTF_8)
+            transport.sendEncrypted(keys, MiWearProtocol.buildThirdPartyMessage(packageName, fingerprint, payload))
+            val msg = "Call alert sent ($state, $app)"
+            onLog(msg)
+            MiBandSppClient.AuthReport(true, msg)
+        } catch (e: Exception) {
+            MiBandSppClient.AuthReport(false, "Failed to send call alert: ${e.message}")
         }
     }
 
@@ -119,11 +149,13 @@ internal class MiBandNavStreamer(private val transport: MiBandSppTransport) {
         keys: MiWearProtocol.SessionKeys,
         packageName: String,
         fingerprint: ByteArray,
+        phoneBat: Int = -1,
+        gpsOk: Boolean = false,
         onLog: (String) -> Unit
     ): MiBandSppClient.AuthReport {
         return try {
             lastVector = ""
-            val payload = JSONObject().put("type", "idle").toString().toByteArray(Charsets.UTF_8)
+            val payload = buildIdleJson(phoneBat, gpsOk).toString().toByteArray(Charsets.UTF_8)
             transport.sendEncrypted(keys, MiWearProtocol.buildThirdPartyMessage(packageName, fingerprint, payload))
             onLog("Band set to standby.")
             MiBandSppClient.AuthReport(true, "Standby")
@@ -155,5 +187,67 @@ internal class MiBandNavStreamer(private val transport: MiBandSppTransport) {
     ) {
         transport.sendEncrypted(keys, MiWearProtocol.buildThirdPartyAppStatus(packageName, fingerprint, status = 1))
         Thread.sleep(80)
+    }
+
+    companion object {
+        internal fun buildVectorJson(
+            speedKmh: Int,
+            distance: String,
+            street: String,
+            maneuver: String,
+            vibrateMode: String = "",
+            orientation: String = "portrait",
+            statusText: String = "",
+            progress: Int = -1,
+            sleep: Boolean = false,
+            offRoute: Boolean = false,
+            unit: String = "km/h",
+            overspeed: Boolean = false,
+            arrowsOnly: Boolean = false,
+            roundaboutExit: Int = 0,
+            nextManeuver: String = "",
+            nextDistance: String = "",
+            ttsMuted: Boolean = false,
+            phoneBat: Int = -1,
+            gpsOk: Boolean = false
+        ): JSONObject {
+            val vibrateValue: Any = if (vibrateMode.isNotEmpty()) vibrateMode else false
+            return JSONObject()
+                .put("type", "vec")
+                .put("speed", speedKmh)
+                .put("distance", distance)
+                .put("street", street)
+                .put("maneuver", maneuver)
+                .put("vibrate", vibrateValue)
+                .put("orientation", orientation)
+                .put("sleep", sleep)
+                .put("offRoute", offRoute)
+                .put("unit", unit)
+                .put("overspeed", overspeed)
+                .put("arrowsOnly", arrowsOnly)
+                .put("ttsMuted", ttsMuted)
+                .put("phoneBat", if (phoneBat in 0..100) phoneBat else -1)
+                .put("gpsOk", gpsOk)
+                .apply {
+                    if (statusText.isNotEmpty()) put("statusText", statusText)
+                    if (progress >= 0) put("progress", progress)
+                    if (roundaboutExit > 0) put("roundaboutExit", roundaboutExit)
+                    if (nextManeuver.isNotEmpty()) put("nextManeuver", nextManeuver)
+                    if (nextDistance.isNotEmpty()) put("nextDistance", nextDistance)
+                }
+        }
+
+        internal fun buildIdleJson(phoneBat: Int = -1, gpsOk: Boolean = false): JSONObject =
+            JSONObject()
+                .put("type", "idle")
+                .put("phoneBat", if (phoneBat in 0..100) phoneBat else -1)
+                .put("gpsOk", gpsOk)
+
+        internal fun buildCallAlertJson(state: String, caller: String, app: String): JSONObject =
+            JSONObject()
+                .put("type", "call")
+                .put("state", state)
+                .put("caller", caller)
+                .put("app", app)
     }
 }
