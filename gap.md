@@ -1,6 +1,6 @@
 # Navil Technical Gap & Refactor Backlog
 
-Daftar temuan audit Clean Code, DRY, Scalability, Resilience, dan `antislop-code` (diperbarui 2026-12-27, `v0.9.31`).
+Daftar temuan audit Clean Code, DRY, Scalability, Resilience, dan `antislop-code` (diperbarui 2026-12-28, `v0.9.33`).
 
 ## Selesai
 
@@ -45,7 +45,7 @@ Daftar temuan audit Clean Code, DRY, Scalability, Resilience, dan `antislop-code
 
 ### Prioritas Rendah
 
-- [ ] **Namespace Android (`com.bandnav.android` -> `com.navil.android`)**, opsional dan terpisah. Jangan pernah mengubah `package` (`com.bandnav.band`) di `band-app/src/manifest.json` agar update/uninstall RPK tidak putus.
+- [x] **Namespace Android (`com.bandnav.android` -> `com.navil.android`)**, selesai (2026-12-28). `package` (`com.bandnav.band`) di `band-app/src/manifest.json` dipertahankan agar update/uninstall RPK tidak putus.
 
 ---
 
