@@ -122,13 +122,18 @@ class DarkMapSyncPolicy {
     ): Boolean {
         val prev = lastCenter
         val headingDelta = abs(((headingDegrees - lastHeading + 540f) % 360f) - 180f)
+        val elapsed = nowMs - lastTimeMs
         val due = prev == null ||
             lastRoute !== route ||
             lastManeuver != maneuver ||
             lastOrientation != orientation ||
-            headingDelta >= BandConstants.MAP_REFRESH_HEADING_DEGREES ||
-            metersBetween(prev, center) >= BandConstants.MAP_REFRESH_METERS ||
-            nowMs - lastTimeMs >= BandConstants.MAP_REFRESH_INTERVAL_MS
+            (
+                elapsed >= BandConstants.MAP_MIN_INTERVAL_MS && (
+                    headingDelta >= BandConstants.MAP_REFRESH_HEADING_DEGREES ||
+                        metersBetween(prev, center) >= BandConstants.MAP_REFRESH_METERS ||
+                        elapsed >= BandConstants.MAP_REFRESH_INTERVAL_MS
+                )
+            )
         if (!due) return false
 
         lastCenter = center

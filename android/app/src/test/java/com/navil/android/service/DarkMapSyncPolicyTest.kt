@@ -31,21 +31,25 @@ class DarkMapSyncPolicyTest {
 
     @Test
     fun resendsAfterMoving5Meters() {
+        // Suppressed inside the 1s min-gap cooldown, then sent once 1s has elapsed.
+        assertFalse(send(nowMs = 1_999L, center = GeoCoord(-6.20886, 106.8456)))
         // 0.00006 deg of latitude is about 6.7 m (>= 5 m).
-        assertTrue(send(center = GeoCoord(-6.20886, 106.8456)))
+        assertTrue(send(nowMs = 2_000L, center = GeoCoord(-6.20886, 106.8456)))
     }
 
     @Test
     fun resendsOnHeadingChangeIncludingAcrossNorth() {
-        assertFalse(send(heading = 351f))
-        assertTrue(send(heading = 350f))
+        assertFalse(send(nowMs = 1_999L, heading = 350f))
+        assertFalse(send(nowMs = 2_000L, heading = 351f))
+        assertTrue(send(nowMs = 2_000L, heading = 350f))
     }
 
     @Test
     fun resendsOnManeuverOrientationAndInterval() {
-        assertTrue(send(maneuver = "TURN_LEFT"))
-        assertTrue(send(maneuver = "TURN_LEFT", orientation = "landscape"))
-        assertTrue(send(nowMs = 6_000L, maneuver = "TURN_LEFT", orientation = "landscape"))
+        // Maneuver and orientation changes bypass the 1s min-gap cooldown.
+        assertTrue(send(nowMs = 1_100L, maneuver = "TURN_LEFT"))
+        assertTrue(send(nowMs = 1_200L, maneuver = "TURN_LEFT", orientation = "landscape"))
+        assertTrue(send(nowMs = 6_200L, maneuver = "TURN_LEFT", orientation = "landscape"))
     }
 
     @Test
