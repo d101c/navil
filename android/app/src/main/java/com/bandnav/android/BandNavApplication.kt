@@ -407,9 +407,14 @@ class BandNavApplication : Application() {
                     _latestDarkMap.value = null
                 }
 
-                // A new GPS fix is sent at once; the interval only paces the loop while the position is unchanged.
+                // Wake immediately on position, maneuver, off-route, or heading changes; interval only paces when unchanged.
                 withTimeoutOrNull(BandConstants.STREAM_INTERVAL_MS) {
-                    navigationRepository.state.first { it.location != state.location }
+                    navigationRepository.state.first {
+                        it.location != state.location ||
+                            it.currentStep != state.currentStep ||
+                            it.isOffRoute != state.isOffRoute ||
+                            it.headingDegrees != state.headingDegrees
+                    }
                 }
             }
         }

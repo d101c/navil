@@ -11,6 +11,7 @@ internal class MiBandNavStreamer(private val transport: MiBandSppTransport) {
     private var frameCounter: Int = 1
     private var lastVector = ""
     private var lastVectorMs = 0L
+    private var lastAppConnectedMs = 0L
 
     fun sendVector(
         keys: MiWearProtocol.SessionKeys,
@@ -45,7 +46,9 @@ internal class MiBandNavStreamer(private val transport: MiBandSppTransport) {
             if (!vibrate && vibrateMode.isEmpty() && state == lastVector && now - lastVectorMs < 5_000L) {
                 return MiBandSppClient.AuthReport(true, "HUD unchanged")
             }
-            markAppConnected(keys, packageName, fingerprint)
+            if (now - lastAppConnectedMs >= APP_CONNECTED_KEEPALIVE_MS) {
+                markAppConnected(keys, packageName, fingerprint, now)
+            }
 
             val payload = buildVectorJson(
                 speedKmh = speedKmh,
@@ -120,7 +123,7 @@ internal class MiBandNavStreamer(private val transport: MiBandSppTransport) {
             }
 
             sendJson(JSONObject().put("type", "jb").put("id", id).put("n", total))
-            Thread.sleep(40)
+            Thread.sleep(15)
 
             for (i in 0 until total) {
                 val start = i * chunkSize
@@ -132,10 +135,10 @@ internal class MiBandNavStreamer(private val transport: MiBandSppTransport) {
                         .put("i", i)
                         .put("d", b64.substring(start, end))
                 )
-                Thread.sleep(40)
+                Thread.sleep(15)
             }
             // Let Mi Band 9 finish flushing the final writeArrayBuffer chunk before HUD arrow swaps.
-            Thread.sleep(60)
+            Thread.sleep(20)
 
             val msg = "Frame #$id sent (${jpegBytes.size}B JPEG, $total chunks)"
             onLog(msg)
@@ -155,6 +158,7 @@ internal class MiBandNavStreamer(private val transport: MiBandSppTransport) {
     ): MiBandSppClient.AuthReport {
         return try {
             lastVector = ""
+            lastAppConnectedMs = 0L
             val payload = buildIdleJson(phoneBat, gpsOk).toString().toByteArray(Charsets.UTF_8)
             transport.sendEncrypted(keys, MiWearProtocol.buildThirdPartyMessage(packageName, fingerprint, payload))
             onLog("Band set to standby.")
@@ -173,6 +177,7 @@ internal class MiBandNavStreamer(private val transport: MiBandSppTransport) {
     ): MiBandSppClient.AuthReport {
         return try {
             transport.sendEncrypted(keys, MiWearProtocol.buildThirdPartyLaunchApp(packageName, fingerprint, uri))
+            lastAppConnectedMs = System.currentTimeMillis()
             onLog("Opening Navil on Mi Band 9 ($uri)...")
             MiBandSppClient.AuthReport(true, "Launched $packageName")
         } catch (e: Exception) {
@@ -183,13 +188,15 @@ internal class MiBandNavStreamer(private val transport: MiBandSppTransport) {
     private fun markAppConnected(
         keys: MiWearProtocol.SessionKeys,
         packageName: String,
-        fingerprint: ByteArray
+        fingerprint: ByteArray,
+        nowMs: Long
     ) {
         transport.sendEncrypted(keys, MiWearProtocol.buildThirdPartyAppStatus(packageName, fingerprint, status = 1))
-        Thread.sleep(80)
+        lastAppConnectedMs = nowMs
     }
 
     companion object {
+        private const val APP_CONNECTED_KEEPALIVE_MS = 20_000L
         internal fun buildVectorJson(
             speedKmh: Int,
             distance: String,

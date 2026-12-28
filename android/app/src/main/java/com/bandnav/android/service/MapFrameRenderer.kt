@@ -37,7 +37,7 @@ object MapFrameRenderer {
     /**
      * Renders a zoomed-in dark-mode segment map behind the turn arrow:
      * - Portrait: 192x345 (heading-up, rider anchor below center).
-     * - Landscape: 192x224 (drawn horizontal 224x192, rotated 90deg CW for band hardware).
+     * - Landscape: 192x208 (drawn horizontal 208x192, rotated 90deg CW for band hardware).
      */
     fun renderDarkSegmentMap(
         center: GeoCoord,
@@ -48,7 +48,7 @@ object MapFrameRenderer {
         zoom: Int = BandConstants.BAND_MAP_ZOOM_DEFAULT,
         onTileNeeded: (z: Int, x: Int, y: Int) -> Unit = { _, _, _ -> }
     ): RenderedFrame {
-        val drawW = if (landscape) 224 else BAND_WIDTH
+        val drawW = if (landscape) 208 else BAND_WIDTH
         val drawH = if (landscape) BAND_WIDTH else 345
         val anchorX = drawW * 0.5f
         // Place the rider below the vertical midpoint so more upcoming road stays visible.

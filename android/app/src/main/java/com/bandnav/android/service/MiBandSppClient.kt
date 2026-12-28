@@ -183,9 +183,8 @@ class MiBandSppClient(context: Context) {
     ): AuthReport = withContext(Dispatchers.IO) {
         val (keys, fp) = requireSessionAndFingerprint(packageName, onLog)
             ?: return@withContext AuthReport(false, "Not authenticated, or fingerprint for $packageName is not available yet.")
-        streamMutex.withLock {
-            streamer.sendFrame(keys, packageName, fp, jpegBytes, onLog)
-        }
+        // Do not hold streamMutex across chunk sleeps; transport.writeRaw synchronizes each packet so HUD/call updates preempt.
+        streamer.sendFrame(keys, packageName, fp, jpegBytes, onLog)
     }
 
     suspend fun sendNavIdle(
