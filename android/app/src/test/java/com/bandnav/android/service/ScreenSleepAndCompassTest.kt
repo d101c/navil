@@ -16,19 +16,19 @@ class ScreenSleepAndCompassTest {
         assertFalse(policy.shouldSleep(nowMs = 1_000L, autoScreenOff = true, distanceToTurnMeters = 450.0, maneuverKey = "TURN_RIGHT_Braga"))
         assertFalse(policy.shouldSleep(nowMs = 10_999L, autoScreenOff = true, distanceToTurnMeters = 380.0, maneuverKey = "TURN_RIGHT_Braga"))
         assertTrue(policy.shouldSleep(nowMs = 11_000L, autoScreenOff = true, distanceToTurnMeters = 350.0, maneuverKey = "TURN_RIGHT_Braga"))
-        assertTrue(policy.shouldSleep(nowMs = 16_000L, autoScreenOff = true, distanceToTurnMeters = 200.0, maneuverKey = "TURN_RIGHT_Braga"))
+        assertTrue(policy.shouldSleep(nowMs = 16_000L, autoScreenOff = true, distanceToTurnMeters = 250.0, maneuverKey = "TURN_RIGHT_Braga"))
     }
 
     @Test
-    fun sleepPolicyWakesAt120MetersAndHoldsGracePeriod() {
+    fun sleepPolicyWakesAt200MetersAndHoldsGracePeriod() {
         val policy = BandScreenSleepPolicy()
         assertFalse(policy.shouldSleep(0L, true, 400.0, "TURN_LEFT_A"))
         assertTrue(policy.shouldSleep(10_000L, true, 250.0, "TURN_LEFT_A"))
 
-        assertFalse(policy.shouldSleep(15_000L, true, 120.0, "TURN_LEFT_A"))
-        // GPS bounce above 120 m must not immediately re-blank the screen.
-        assertFalse(policy.shouldSleep(18_000L, true, 130.0, "TURN_LEFT_A"))
-        assertTrue(policy.shouldSleep(25_000L, true, 130.0, "TURN_LEFT_A"))
+        assertFalse(policy.shouldSleep(15_000L, true, 200.0, "TURN_LEFT_A"))
+        // GPS bounce above 200 m must not immediately re-blank the screen.
+        assertFalse(policy.shouldSleep(18_000L, true, 210.0, "TURN_LEFT_A"))
+        assertTrue(policy.shouldSleep(25_000L, true, 210.0, "TURN_LEFT_A"))
     }
 
     @Test

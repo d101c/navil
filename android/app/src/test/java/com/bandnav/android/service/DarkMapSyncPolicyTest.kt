@@ -25,26 +25,27 @@ class DarkMapSyncPolicyTest {
 
     @Test
     fun skipsWhenNothingMeaningfulChanged() {
-        assertFalse(send(nowMs = 12_999L, heading = 14f, center = GeoCoord(-6.20887, 106.8456)))
+        // 0.00003 deg of latitude is about 3.3 m (< 5 m), heading 9 deg (< 10 deg), elapsed 4999 ms (< 5000 ms).
+        assertFalse(send(nowMs = 5_999L, heading = 9f, center = GeoCoord(-6.20883, 106.8456)))
     }
 
     @Test
-    fun resendsAfterMoving10Meters() {
-        // 0.00011 deg of latitude is about 12 m.
-        assertTrue(send(center = GeoCoord(-6.20891, 106.8456)))
+    fun resendsAfterMoving5Meters() {
+        // 0.00006 deg of latitude is about 6.7 m (>= 5 m).
+        assertTrue(send(center = GeoCoord(-6.20886, 106.8456)))
     }
 
     @Test
     fun resendsOnHeadingChangeIncludingAcrossNorth() {
-        assertFalse(send(heading = 350f))
-        assertTrue(send(heading = 345f))
+        assertFalse(send(heading = 351f))
+        assertTrue(send(heading = 350f))
     }
 
     @Test
     fun resendsOnManeuverOrientationAndInterval() {
         assertTrue(send(maneuver = "TURN_LEFT"))
         assertTrue(send(maneuver = "TURN_LEFT", orientation = "landscape"))
-        assertTrue(send(nowMs = 13_000L, maneuver = "TURN_LEFT", orientation = "landscape"))
+        assertTrue(send(nowMs = 6_000L, maneuver = "TURN_LEFT", orientation = "landscape"))
     }
 
     @Test
