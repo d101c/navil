@@ -71,14 +71,18 @@ def main():
 
     draw.ellipse((92, 58, 100, 66), fill=RED)          # top colon dot
     draw.ellipse((92, 84, 100, 92), fill=BLUE)
-    text(10, 184, [('{', WHITE)], 22)
-    text(16, 208, [('// private info,', GREY)], 14, 'Regular')
-    text(16, 226, [('// do NOT share', GREY)], 14, 'Regular')
-    for y, key in ((258, 'heart'), (290, 'steps'), (322, 'calorie'), (354, 'stand'), (386, 'batt')):
-        text(8, y, [('"', CYAN), (key, GREEN), ('"', CYAN), (':', WHITE)], 18)
-    for y in (258, 290, 322, 354):
-        text(178, y, [(',', WHITE)], 18)
-    text(10, 418, [('}', WHITE)], 22)
+    text(9, 168, [('muliaabdi@miband9', GREEN), (' : ', WHITE), ('~', BLUE), ('$ node stats.js', WHITE)], 8, 'Bold')
+    text(10, 192, [('{', WHITE)], 18)
+    text(16, 212, [('// private info,', GREY)], 13, 'Regular')
+    text(16, 226, [('// do NOT share', GREY)], 13, 'Regular')
+    text(8, 250, [('"', CYAN), ('stats', GREEN), ('"', CYAN), (': ', WHITE), ('{', WHITE)], 16)
+    for y, key in ((274, 'heart'), (298, 'steps'), (322, 'calorie'), (346, 'stand')):
+        text(18, y, [('"', CYAN), (key, GREEN), ('"', CYAN), (':', WHITE)], 16)
+    for y in (274, 298, 322):
+        text(178, y, [(',', WHITE)], 16)
+    text(8, 370, [('},', WHITE)], 16)
+    text(8, 394, [('"', CYAN), ('batt', GREEN), ('"', CYAN), (':', WHITE)], 16)
+    text(10, 420, [('}', WHITE)], 18)
     bg.save(images / 'background.png')
 
     root = ET.Element('FaceProject', DeviceType='366', Id='920260001')
@@ -96,7 +100,7 @@ def main():
         return names, frames
 
     large = digit_set('time', 60, BLUE, 38, 60)
-    value = digit_set('value', 20, ORANGE, 13, 24)
+    value = digit_set('value', 17, ORANGE, 11, 20)
 
     # align: 0 = left, 2 = right. zeros: keep leading zeros.
     def number(name, source, glyphs, x, y, digits, demo, align=0, zeros=True):
@@ -116,13 +120,13 @@ def main():
     date_row(screen, preview, images, WHITE)
 
     for name, source, y, digits, demo in (
-        ('heart', HEART, 239, 3, '85'),
-        ('steps', STEPS, 271, 5, '2112'),
-        ('calorie', CALORIE, 303, 4, '212'),
-        ('stand', STAND, 335, 2, '4'),
-        ('batt', BATTERY, 367, 3, '82'),
+        ('heart', HEART, 258, 3, '85'),
+        ('steps', STEPS, 282, 5, '2112'),
+        ('calorie', CALORIE, 306, 4, '212'),
+        ('stand', STAND, 330, 2, '4'),
+        ('batt', BATTERY, 378, 3, '82'),
     ):
-        number(name, source, value, 176 - 13 * digits, y, digits, demo, align=2, zeros=False)
+        number(name, source, value, 176 - 11 * digits, y, digits, demo, align=2, zeros=False)
 
     preview.save(images / 'preview.png')
     ET.indent(root)
