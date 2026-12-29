@@ -3,12 +3,46 @@ import Foundation
 /// Uploads the bundled .rpk over the BLE V2 Mass channel (ch=2), removing the old version first.
 @MainActor
 final class MiBandRpkInstaller {
+    @MainActor
+    private final class ReplyWaiter<T> {
+        private var continuation: CheckedContinuation<T, Never>?
+        private var timeoutTask: Task<Void, Never>?
+
+        func wait(timeoutNs: UInt64, defaultValue: T) async -> T {
+            cancel(with: defaultValue)
+            return await withCheckedContinuation { (cont: CheckedContinuation<T, Never>) in
+                continuation = cont
+                timeoutTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: timeoutNs)
+                    guard !Task.isCancelled else { return }
+                    self?.resume(with: defaultValue)
+                }
+            }
+        }
+
+        func resume(with value: T) {
+            timeoutTask?.cancel()
+            timeoutTask = nil
+            guard let pending = continuation else { return }
+            continuation = nil
+            pending.resume(returning: value)
+        }
+
+        private func cancel(with value: T) {
+            timeoutTask?.cancel()
+            timeoutTask = nil
+            guard let pending = continuation else { return }
+            continuation = nil
+            pending.resume(returning: value)
+        }
+    }
+
     private unowned let link: MiBandBLEManager
-    private var rpkListContinuation: CheckedContinuation<Bool, Never>?
-    private var rpkApprovalContinuation: CheckedContinuation<Int?, Never>?
-    private var dataUploadAckContinuation: CheckedContinuation<Bool, Never>?
-    private var watchfaceStatusContinuation: CheckedContinuation<Int?, Never>?
-    private var watchfaceListContinuation: CheckedContinuation<[String], Never>?
+    private let rpkListWaiter = ReplyWaiter<Bool>()
+    private let rpkApprovalWaiter = ReplyWaiter<Int?>()
+    private let dataUploadAckWaiter = ReplyWaiter<Bool>()
+    private let watchfaceStatusWaiter = ReplyWaiter<Int?>()
+    private let watchfaceListWaiter = ReplyWaiter<[String]>()
 
     init(link: MiBandBLEManager) {
         self.link = link
@@ -17,21 +51,15 @@ final class MiBandRpkInstaller {
     // MARK: - Replies routed in by MiBandBLEManager
 
     func didReceiveRpkList() {
-        guard let pending = rpkListContinuation else { return }
-        rpkListContinuation = nil
-        pending.resume(returning: true)
+        rpkListWaiter.resume(with: true)
     }
 
     func didReceiveInstallStart(code: Int) {
-        guard let pending = rpkApprovalContinuation else { return }
-        rpkApprovalContinuation = nil
-        pending.resume(returning: code)
+        rpkApprovalWaiter.resume(with: code)
     }
 
     func didReceiveDataUploadAck() {
-        guard let pending = dataUploadAckContinuation else { return }
-        dataUploadAckContinuation = nil
-        pending.resume(returning: true)
+        dataUploadAckWaiter.resume(with: true)
     }
 
     // MARK: - Install
@@ -187,15 +215,11 @@ final class MiBandRpkInstaller {
     // MARK: - Watchface
 
     func didReceiveWatchfaceInstallStatus(_ status: Int) {
-        guard let pending = watchfaceStatusContinuation else { return }
-        watchfaceStatusContinuation = nil
-        pending.resume(returning: status)
+        watchfaceStatusWaiter.resume(with: status)
     }
 
     func didReceiveWatchfaceList(_ ids: [String]) {
-        guard let pending = watchfaceListContinuation else { return }
-        watchfaceListContinuation = nil
-        pending.resume(returning: ids)
+        watchfaceListWaiter.resume(with: ids)
     }
 
     /// Uploads the bundled navil.face and makes it the active watchface.
@@ -257,67 +281,35 @@ final class MiBandRpkInstaller {
         link.appendLog(message)
     }
 
+    private func awaitReply<T>(
+        _ waiter: ReplyWaiter<T>,
+        timeoutNs: UInt64,
+        defaultValue: T
+    ) async -> T {
+        await waiter.wait(timeoutNs: timeoutNs, defaultValue: defaultValue)
+    }
+
     private func waitForWatchfaceStatus(timeoutNs: UInt64) async -> Int? {
-        await withCheckedContinuation { (cont: CheckedContinuation<Int?, Never>) in
-            watchfaceStatusContinuation = cont
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: timeoutNs)
-                guard let self, let pending = self.watchfaceStatusContinuation else { return }
-                self.watchfaceStatusContinuation = nil
-                pending.resume(returning: nil)
-            }
-        }
+        await awaitReply(watchfaceStatusWaiter, timeoutNs: timeoutNs, defaultValue: nil)
     }
 
     private func requestWatchfaceList(timeoutNs: UInt64) async -> [String] {
         link.sendEncryptedCommand(MiWearProtocol.buildCommand(type: 4, subtype: 0))
-        return await withCheckedContinuation { (cont: CheckedContinuation<[String], Never>) in
-            watchfaceListContinuation = cont
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: timeoutNs)
-                guard let self, let pending = self.watchfaceListContinuation else { return }
-                self.watchfaceListContinuation = nil
-                pending.resume(returning: [])
-            }
-        }
+        return await awaitReply(watchfaceListWaiter, timeoutNs: timeoutNs, defaultValue: [])
     }
 
     /// True when the band answered with its app list before the timeout.
     @discardableResult
     private func refreshRpkListAndWait(timeoutNs: UInt64) async -> Bool {
         link.sendEncryptedCommand(MiWearProtocol.buildCommand(type: 20, subtype: 0))
-        return await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
-            rpkListContinuation = cont
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: timeoutNs)
-                guard let self, let pending = self.rpkListContinuation else { return }
-                self.rpkListContinuation = nil
-                pending.resume(returning: false)
-            }
-        }
+        return await awaitReply(rpkListWaiter, timeoutNs: timeoutNs, defaultValue: false)
     }
 
     private func waitForRpkApproval(timeoutNs: UInt64) async -> Int? {
-        await withCheckedContinuation { (cont: CheckedContinuation<Int?, Never>) in
-            rpkApprovalContinuation = cont
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: timeoutNs)
-                guard let self, let pending = self.rpkApprovalContinuation else { return }
-                self.rpkApprovalContinuation = nil
-                pending.resume(returning: nil)
-            }
-        }
+        await awaitReply(rpkApprovalWaiter, timeoutNs: timeoutNs, defaultValue: nil)
     }
 
     private func waitForDataUploadAck(timeoutNs: UInt64) async -> Bool {
-        await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
-            dataUploadAckContinuation = cont
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: timeoutNs)
-                guard let self, let pending = self.dataUploadAckContinuation else { return }
-                self.dataUploadAckContinuation = nil
-                pending.resume(returning: false)
-            }
-        }
+        await awaitReply(dataUploadAckWaiter, timeoutNs: timeoutNs, defaultValue: false)
     }
 }

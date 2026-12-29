@@ -172,6 +172,9 @@ internal object ValhallaRoute {
             var result = 0
             var shift = 0
             do {
+                if (index >= encoded.length) {
+                    throw IllegalArgumentException("Truncated polyline6 encoding.")
+                }
                 val chunk = encoded[index++].code - 63
                 result = result or ((chunk and 0x1f) shl shift)
                 shift += 5

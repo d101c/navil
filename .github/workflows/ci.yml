@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+jobs:
+  tools-and-parity:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Compile-check Python scripts
+        run: python3 -m py_compile watchface/make_face.py tools/generate_band_sprites.py
+
+      - name: Verify bundled navil.rpk parity
+        run: cmp android/app/src/main/assets/navil.rpk ios/Resources/navil.rpk
+
+  band-app:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: band-app/package-lock.json
+
+      - name: Install band-app dependencies
+        working-directory: band-app
+        run: npm ci
+
+      - name: Build Vela Quick App RPK
+        working-directory: band-app
+        run: npm run build
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.8'
+
+      - name: Build & test Android debug
+        working-directory: android
+        run: gradle testDebugUnitTest assembleDebug --no-daemon

@@ -1,5 +1,6 @@
 package com.navil.android.data
 
+import com.navil.android.BuildConfig
 import com.navil.android.model.GeoCoord
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -12,7 +13,7 @@ class GeocodingServiceTest {
 
     @Test
     fun compliantUserAgentIdentifiesNavilWithoutFakeBrowserPrefix() {
-        assertEquals("Navil-Android/0.9.31 (com.navil.android)", HttpJsonClient.USER_AGENT)
+        assertEquals("Navil-Android/${BuildConfig.VERSION_NAME} (com.navil.android)", HttpJsonClient.USER_AGENT)
         assertFalse(HttpJsonClient.USER_AGENT.startsWith("Mozilla/"))
     }
 

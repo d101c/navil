@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import os
 
 struct TripRecord: Codable, Identifiable, Equatable {
     let id: String
@@ -45,8 +46,11 @@ final class TripHistoryStore: ObservableObject {
 
     @Published private(set) var trips: [TripRecord] = []
 
+    private static let logger = Logger(subsystem: "com.navil.app", category: "TripHistoryStore")
+
     private let fileURL: URL
     private let lock = NSLock()
+    private var loadFailed = false
 
     init(fileURL: URL? = nil) {
         if let fileURL {
@@ -114,12 +118,30 @@ final class TripHistoryStore: ObservableObject {
     }
 
     private func loadTripsLocked() -> [TripRecord] {
-        guard let raw = try? String(contentsOf: fileURL, encoding: .utf8) else { return [] }
-        return Self.parseTripsJson(raw)
+        guard FileManager.default.fileExists(atPath: fileURL.path) else {
+            loadFailed = false
+            return []
+        }
+        do {
+            let raw = try String(contentsOf: fileURL, encoding: .utf8)
+            loadFailed = false
+            return Self.parseTripsJson(raw)
+        } catch {
+            loadFailed = true
+            Self.logger.error("Failed to read trip history: \(error.localizedDescription, privacy: .public)")
+            return []
+        }
     }
 
     private func persistLocked(_ list: [TripRecord]) {
-        guard let payload = Self.encodeTripsJson(list) else { return }
+        guard !loadFailed else {
+            Self.logger.warning("Skipping trip history persist to avoid overwriting unreadable file")
+            return
+        }
+        guard let payload = Self.encodeTripsJson(list) else {
+            Self.logger.error("Failed to encode trip history JSON")
+            return
+        }
         let tmp = fileURL.appendingPathExtension("tmp")
         do {
             try payload.write(to: tmp, atomically: true, encoding: .utf8)
@@ -128,7 +150,12 @@ final class TripHistoryStore: ObservableObject {
             }
             try FileManager.default.moveItem(at: tmp, to: fileURL)
         } catch {
-            try? payload.write(to: fileURL, atomically: true, encoding: .utf8)
+            Self.logger.error("Atomic trip history write failed: \(error.localizedDescription, privacy: .public)")
+            do {
+                try payload.write(to: fileURL, atomically: true, encoding: .utf8)
+            } catch {
+                Self.logger.error("Fallback trip history write failed: \(error.localizedDescription, privacy: .public)")
+            }
             try? FileManager.default.removeItem(at: tmp)
         }
     }

@@ -179,6 +179,58 @@ class Trip3DTerrainView @JvmOverloads constructor(
     }
 
     private val tmpPath = Path()
+    private val tmpRect = Rect()
+    private val tmpRectF = RectF()
+    private val projGrid: Array<Array<ProjPt>> = Array(gridN + 1) {
+        Array(gridN + 1) { ProjPt(0f, 0f, 0f) }
+    }
+    private val meshCells = ArrayList<MeshCell>(gridN * gridN).apply {
+        for (gx in 0 until gridN) {
+            for (gy in 0 until gridN) {
+                add(MeshCell(gx, gy, 0f))
+            }
+        }
+    }
+    private val routeProjBuf = ArrayList<ProjPt>()
+    private val groundProjBuf = ArrayList<ProjPt>()
+    private var cachedViewDioramaShader: LinearGradient? = null
+    private var cachedViewNeonShader: LinearGradient? = null
+    private var cachedViewPhotoOverlayShader: LinearGradient? = null
+    private var cachedExportDioramaShader: LinearGradient? = null
+    private var cachedExportNeonShader: LinearGradient? = null
+    private var cachedExportPhotoOverlayShader: LinearGradient? = null
+    private val skirtIndices = intArrayOf(0, 1, 2, 3)
+
+    private class MeshCell(val gx: Int, val gy: Int, var depth: Float)
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (h <= 0) {
+            cachedViewDioramaShader = null
+            cachedViewNeonShader = null
+            cachedViewPhotoOverlayShader = null
+            return
+        }
+        val hf = h.toFloat()
+        cachedViewDioramaShader = makeBgShader(hf, "#0A1221", "#101B2E")
+        cachedViewNeonShader = makeBgShader(hf, "#050914", "#0B162C")
+        cachedViewPhotoOverlayShader = makePhotoOverlayShader(hf)
+    }
+
+    private fun makeBgShader(h: Float, topHex: String, botHex: String): LinearGradient =
+        LinearGradient(0f, 0f, 0f, h, Color.parseColor(topHex), Color.parseColor(botHex), Shader.TileMode.CLAMP)
+
+    private fun makePhotoOverlayShader(h: Float): LinearGradient =
+        LinearGradient(
+            0f, 0f, 0f, h,
+            intArrayOf(
+                Color.parseColor("#550B1220"),
+                Color.parseColor("#180B1220"),
+                Color.parseColor("#CC0B1220")
+            ),
+            floatArrayOf(0f, 0.45f, 1f),
+            Shader.TileMode.CLAMP
+        )
 
     fun setTripRecord(trip: TripRecord) {
         stopFlyover()
@@ -413,6 +465,310 @@ class Trip3DTerrainView @JvmOverloads constructor(
         return bmp
     }
 
+    data class ShareCardSnapshot(
+        val record: TripRecord?,
+        val normPoints: List<Pair<Float, Pair<Float, Float>>>,
+        val cumKm: FloatArray,
+        val pointColors: IntArray,
+        val pointEleM: FloatArray,
+        val pointSpeedKmh: FloatArray,
+        val gridHeights: Array<FloatArray>,
+        val yawDeg: Float,
+        val pitchDeg: Float,
+        val zoomScale: Float,
+        val is3DMode: Boolean,
+        val visualTheme: TerrainVisualTheme,
+        val showElevationCurtain: Boolean,
+        val showShareStatsOverlay: Boolean,
+        val backgroundPhoto: Bitmap?
+    )
+
+    fun captureShareCardSnapshot(): ShareCardSnapshot = ShareCardSnapshot(
+        record = record,
+        normPoints = normPoints.map { it.x to (it.y to it.z) },
+        cumKm = cumKm.copyOf(),
+        pointColors = pointColors.copyOf(),
+        pointEleM = pointEleM.copyOf(),
+        pointSpeedKmh = pointSpeedKmh.copyOf(),
+        gridHeights = Array(gridHeights.size) { gridHeights[it].copyOf() },
+        yawDeg = yawDeg,
+        pitchDeg = pitchDeg,
+        zoomScale = zoomScale,
+        is3DMode = is3DMode,
+        visualTheme = visualTheme,
+        showElevationCurtain = showElevationCurtain,
+        showShareStatsOverlay = showShareStatsOverlay,
+        backgroundPhoto = backgroundPhoto
+    )
+
+    companion object {
+        fun renderShareCardFromSnapshot(snapshot: ShareCardSnapshot): Bitmap {
+            val outW = 1080
+            val outH = 1920
+            val bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            renderSnapshotScene(canvas, outW.toFloat(), outH.toFloat(), snapshot)
+            return bmp
+        }
+
+        private fun renderSnapshotScene(canvas: Canvas, w: Float, h: Float, snap: ShareCardSnapshot) {
+            val ds = w / 390f
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+            val photo = snap.backgroundPhoto
+            if (snap.visualTheme == TerrainVisualTheme.PHOTO_OVERLAY && photo != null && !photo.isRecycled) {
+                val srcRatio = photo.width.toFloat() / photo.height.toFloat().coerceAtLeast(1f)
+                val dstRatio = w / h.coerceAtLeast(1f)
+                val srcRect = if (srcRatio > dstRatio) {
+                    val cropW = (photo.height * dstRatio).roundToInt().coerceIn(1, photo.width)
+                    val left = ((photo.width - cropW) / 2).coerceAtLeast(0)
+                    Rect(left, 0, left + cropW, photo.height)
+                } else {
+                    val cropH = (photo.width / dstRatio).roundToInt().coerceIn(1, photo.height)
+                    val top = ((photo.height - cropH) / 2).coerceAtLeast(0)
+                    Rect(0, top, photo.width, top + cropH)
+                }
+                canvas.drawBitmap(photo, srcRect, RectF(0f, 0f, w, h), null)
+                bgPaint.shader = LinearGradient(
+                    0f, 0f, 0f, h,
+                    intArrayOf(
+                        Color.parseColor("#550B1220"),
+                        Color.parseColor("#180B1220"),
+                        Color.parseColor("#CC0B1220")
+                    ),
+                    floatArrayOf(0f, 0.45f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                canvas.drawRect(0f, 0f, w, h, bgPaint)
+                bgPaint.shader = null
+            } else {
+                val topCol = if (snap.visualTheme == TerrainVisualTheme.NEON_GRID) "#050914" else "#0A1221"
+                val botCol = if (snap.visualTheme == TerrainVisualTheme.NEON_GRID) "#0B162C" else "#101B2E"
+                bgPaint.shader = LinearGradient(0f, 0f, 0f, h, Color.parseColor(topCol), Color.parseColor(botCol), Shader.TileMode.CLAMP)
+                canvas.drawRect(0f, 0f, w, h, bgPaint)
+                bgPaint.shader = null
+                val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(26, 0, 229, 255) }
+                canvas.drawCircle(w * 0.5f, h * 0.42f, w * 0.42f, glow)
+            }
+
+            val pts = snap.normPoints
+            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+            val subTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#CBD5E1")
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+            }
+            if (pts.size < 2) {
+                textPaint.color = Color.parseColor("#CBD5E1")
+                textPaint.textSize = 15f * ds
+                textPaint.textAlign = Paint.Align.CENTER
+                canvas.drawText("No GPS track data", w * 0.5f, h * 0.5f, textPaint)
+                if (snap.showShareStatsOverlay) {
+                    drawStatsStatic(canvas, snap.record, w, h, ds, textPaint, subTextPaint)
+                }
+                return
+            }
+
+            val gridN = snap.gridHeights.size - 1
+            val cx = w * 0.5f
+            val cy = if (snap.showShareStatsOverlay) h * 0.46f else h * 0.54f
+            val baseScale = min(w, h) * (if (snap.visualTheme == TerrainVisualTheme.PHOTO_OVERLAY) 0.34f else 0.38f) * snap.zoomScale
+            val yawRad = Math.toRadians(snap.yawDeg.toDouble()).toFloat()
+            val pitchRad = Math.toRadians(snap.pitchDeg.toDouble()).toFloat()
+            val cosY = cos(yawRad)
+            val sinY = sin(yawRad)
+            val sinP = sin(pitchRad)
+            val cosP = cos(pitchRad)
+            val zExag = if (snap.is3DMode) 1.0f else 0.0f
+
+            fun proj(vx: Float, vy: Float, vz: Float): ProjPt {
+                val rx = vx * cosY - vy * sinY
+                val ry = vx * sinY + vy * cosY
+                return ProjPt(cx + rx * baseScale, cy + ry * sinP * baseScale - (vz * zExag) * cosP * baseScale, ry)
+            }
+
+            fun sampleH(wx: Float, wy: Float): Float {
+                val fx = ((wx + 1f) * 0.5f * gridN).coerceIn(0f, gridN.toFloat())
+                val fy = ((wy + 1f) * 0.5f * gridN).coerceIn(0f, gridN.toFloat())
+                val ix = fx.toInt().coerceIn(0, gridN - 1)
+                val iy = fy.toInt().coerceIn(0, gridN - 1)
+                val tx = fx - ix
+                val ty = fy - iy
+                val gh = snap.gridHeights
+                val h0 = gh[ix][iy] + (gh[ix + 1][iy] - gh[ix][iy]) * tx
+                val h1 = gh[ix][iy + 1] + (gh[ix + 1][iy + 1] - gh[ix][iy + 1]) * tx
+                return h0 + (h1 - h0) * ty
+            }
+
+            val path = Path()
+            val wirePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+            val triPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+            if (snap.visualTheme != TerrainVisualTheme.PHOTO_OVERLAY && gridN >= 1) {
+                val isNeon = snap.visualTheme == TerrainVisualTheme.NEON_GRID
+                wirePaint.strokeWidth = (if (isNeon) 1.25f else 0.9f) * ds
+                wirePaint.color = if (isNeon) Color.parseColor("#5500E5FF") else Color.parseColor("#384E6884")
+                val pg = Array(gridN + 1) { gx ->
+                    val wx = -1.0f + (gx.toFloat() / gridN.toFloat()) * 2.0f
+                    Array(gridN + 1) { gy ->
+                        val wy = -1.0f + (gy.toFloat() / gridN.toFloat()) * 2.0f
+                        proj(wx, wy, snap.gridHeights[gx][gy])
+                    }
+                }
+                val cells = ArrayList<MeshCell>(gridN * gridN)
+                for (gx in 0 until gridN) {
+                    for (gy in 0 until gridN) {
+                        val d = (pg[gx][gy].depth + pg[gx + 1][gy].depth + pg[gx][gy + 1].depth + pg[gx + 1][gy + 1].depth) * 0.25f
+                        cells.add(MeshCell(gx, gy, d))
+                    }
+                }
+                cells.sortBy { it.depth }
+                for (c in cells) {
+                    val p00 = pg[c.gx][c.gy]; val p10 = pg[c.gx + 1][c.gy]
+                    val p01 = pg[c.gx][c.gy + 1]; val p11 = pg[c.gx + 1][c.gy + 1]
+                    if (!isNeon) {
+                        val h00 = snap.gridHeights[c.gx][c.gy]; val h10 = snap.gridHeights[c.gx + 1][c.gy]
+                        val h01 = snap.gridHeights[c.gx][c.gy + 1]; val h11 = snap.gridHeights[c.gx + 1][c.gy + 1]
+                        triPaint.color = shadedTerrainColorStatic(((h10 - h00) * 1.4f + (h01 - h00) * 0.9f + (h00 + h10 + h01) * 0.35f).coerceIn(-0.4f, 0.8f))
+                        path.reset(); path.moveTo(p00.sx, p00.sy); path.lineTo(p10.sx, p10.sy); path.lineTo(p01.sx, p01.sy); path.close()
+                        canvas.drawPath(path, triPaint); canvas.drawPath(path, wirePaint)
+                        triPaint.color = shadedTerrainColorStatic(((h11 - h01) * 1.4f + (h11 - h10) * 0.9f + (h10 + h01 + h11) * 0.35f).coerceIn(-0.4f, 0.8f))
+                        path.reset(); path.moveTo(p10.sx, p10.sy); path.lineTo(p11.sx, p11.sy); path.lineTo(p01.sx, p01.sy); path.close()
+                        canvas.drawPath(path, triPaint); canvas.drawPath(path, wirePaint)
+                    } else {
+                        path.reset(); path.moveTo(p00.sx, p00.sy); path.lineTo(p10.sx, p10.sy); path.lineTo(p11.sx, p11.sy); path.lineTo(p01.sx, p01.sy); path.close()
+                        canvas.drawPath(path, wirePaint)
+                    }
+                }
+            }
+
+            val routeLift = if (snap.visualTheme == TerrainVisualTheme.PHOTO_OVERLAY) 0.14f else 0.08f
+            val rProj = ArrayList<ProjPt>(pts.size)
+            val gProj = ArrayList<ProjPt>(pts.size)
+            for (p in pts) {
+                val x = p.first; val y = p.second.first; val z = p.second.second
+                val gz = sampleH(x, y)
+                rProj.add(proj(x, y, max(z + routeLift, gz + 0.06f)))
+                gProj.add(proj(x, y, gz))
+            }
+
+            if (snap.showElevationCurtain && snap.is3DMode) {
+                val curtainPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+                for (i in 0 until rProj.size - 1) {
+                    val col = snap.pointColors[i]
+                    curtainPaint.color = Color.argb(68, Color.red(col), Color.green(col), Color.blue(col))
+                    path.reset()
+                    path.moveTo(rProj[i].sx, rProj[i].sy)
+                    path.lineTo(rProj[i + 1].sx, rProj[i + 1].sy)
+                    path.lineTo(gProj[i + 1].sx, gProj[i + 1].sy)
+                    path.lineTo(gProj[i].sx, gProj[i].sy)
+                    path.close()
+                    canvas.drawPath(path, curtainPaint)
+                }
+            }
+
+            val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; strokeWidth = 9.5f * ds
+            }
+            val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; strokeWidth = 3.4f * ds
+            }
+            for (i in 0 until rProj.size - 1) {
+                val col = snap.pointColors[i]
+                glowPaint.color = Color.argb(72, Color.red(col), Color.green(col), Color.blue(col))
+                canvas.drawLine(rProj[i].sx, rProj[i].sy, rProj[i + 1].sx, rProj[i + 1].sy, glowPaint)
+                corePaint.color = col
+                canvas.drawLine(rProj[i].sx, rProj[i].sy, rProj[i + 1].sx, rProj[i + 1].sy, corePaint)
+            }
+
+            val pinPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+            drawPinStatic(canvas, rProj.first(), gProj.first(), "START", Color.parseColor("#00E676"), ds, wirePaint, pinPaint, textPaint)
+            drawPinStatic(canvas, rProj.last(), gProj.last(), "FINISH", Color.parseColor("#FF6D00"), ds, wirePaint, pinPaint, textPaint)
+
+            if (snap.showShareStatsOverlay) {
+                drawStatsStatic(canvas, snap.record, w, h, ds, textPaint, subTextPaint)
+            }
+        }
+
+        private fun shadedTerrainColorStatic(shade: Float): Int {
+            val t = ((shade + 0.35f) / 1.15f).coerceIn(0f, 1f)
+            val r = (18 + t * 24).roundToInt().coerceIn(0, 255)
+            val g = (34 + t * 44).roundToInt().coerceIn(0, 255)
+            val b = (52 + t * 48).roundToInt().coerceIn(0, 255)
+            return Color.rgb(r, g, b)
+        }
+
+        private fun drawPinStatic(
+            canvas: Canvas,
+            top: ProjPt,
+            ground: ProjPt,
+            label: String,
+            color: Int,
+            ds: Float,
+            wirePaint: Paint,
+            pinPaint: Paint,
+            textPaint: Paint
+        ) {
+            wirePaint.color = Color.argb(180, Color.red(color), Color.green(color), Color.blue(color))
+            wirePaint.strokeWidth = 1.8f * ds
+            canvas.drawLine(top.sx, top.sy, ground.sx, ground.sy, wirePaint)
+            pinPaint.color = Color.argb(90, Color.red(color), Color.green(color), Color.blue(color))
+            canvas.drawCircle(top.sx, top.sy, 9.5f * ds, pinPaint)
+            pinPaint.color = color
+            canvas.drawCircle(top.sx, top.sy, 4.5f * ds, pinPaint)
+            textPaint.color = Color.WHITE
+            textPaint.textSize = 9.5f * ds
+            textPaint.textAlign = Paint.Align.CENTER
+            val tw = textPaint.measureText(label) + 14f * ds
+            val th = 18f * ds
+            val py = top.sy - 14f * ds
+            pinPaint.color = Color.argb(220, Color.red(color), Color.green(color), Color.blue(color))
+            canvas.drawRoundRect(RectF(top.sx - tw * 0.5f, py - th, top.sx + tw * 0.5f, py), 9f * ds, 9f * ds, pinPaint)
+            canvas.drawText(label, top.sx, py - th * 0.28f, textPaint)
+        }
+
+        private fun drawStatsStatic(
+            canvas: Canvas,
+            rec: TripRecord?,
+            w: Float,
+            h: Float,
+            ds: Float,
+            textPaint: Paint,
+            subTextPaint: Paint
+        ) {
+            if (rec == null) return
+            val pad = 22f * ds
+            val baseY = h - 30f * ds
+            textPaint.textAlign = Paint.Align.LEFT
+            textPaint.textSize = 21f * ds
+            textPaint.color = Color.WHITE
+            canvas.drawText(rec.title.uppercase(Locale.US).take(28), pad, baseY - 62f * ds, textPaint)
+            subTextPaint.textAlign = Paint.Align.RIGHT
+            subTextPaint.textSize = 11f * ds
+            subTextPaint.color = Color.parseColor("#94A3B8")
+            canvas.drawText("Navil 3D", w - pad, baseY - 65f * ds, subTextPaint)
+            val distStr = if (rec.distanceMeters >= 1000.0) {
+                String.format(Locale.US, "%.1f KM", rec.distanceMeters / 1000.0)
+            } else {
+                "${rec.distanceMeters.roundToInt()} M"
+            }
+            val labels = arrayOf("DISTANCE", "ELEVATION", "DURATION", "TOP SPEED")
+            val values = arrayOf(distStr, "+${rec.climbMeters} M", TripHistoryManager.formatCompactDuration(rec.durationSeconds), "${rec.maxSpeedKmh} KM/H")
+            val colW = (w - pad * 2f) / labels.size
+            for (i in labels.indices) {
+                val x = pad + i * colW
+                textPaint.textAlign = Paint.Align.LEFT
+                textPaint.textSize = 15.5f * ds
+                textPaint.color = if (i == 0) Color.parseColor("#FF7043") else Color.WHITE
+                canvas.drawText(values[i], x, baseY - 22f * ds, textPaint)
+                subTextPaint.textAlign = Paint.Align.LEFT
+                subTextPaint.textSize = 9.5f * ds
+                subTextPaint.color = Color.parseColor("#94A3B8")
+                canvas.drawText(labels[i], x, baseY - 6f * ds, subTextPaint)
+            }
+        }
+    }
+
     private fun renderScene(canvas: Canvas, w: Float, h: Float, isExport: Boolean) {
         if (w <= 1f || h <= 1f) return
         val densityScale = if (isExport) w / 390f else resources.displayMetrics.density
@@ -454,15 +810,17 @@ class Trip3DTerrainView @JvmOverloads constructor(
             drawTerrainMesh(canvas, ::project, densityScale)
         }
 
-        val routeProj = ArrayList<ProjPt>(pts.size)
-        val groundProj = ArrayList<ProjPt>(pts.size)
+        routeProjBuf.clear()
+        groundProjBuf.clear()
         val routeLift = if (visualTheme == TerrainVisualTheme.PHOTO_OVERLAY) 0.14f else 0.08f
         for (p in pts) {
             val gz = sampleGridHeight(p.x, p.y)
             val rz = max(p.z + routeLift, gz + 0.06f)
-            routeProj.add(project(p.x, p.y, rz))
-            groundProj.add(project(p.x, p.y, gz))
+            routeProjBuf.add(project(p.x, p.y, rz))
+            groundProjBuf.add(project(p.x, p.y, gz))
         }
+        val routeProj = routeProjBuf
+        val groundProj = groundProjBuf
 
         if (showElevationCurtain && is3DMode) {
             for (i in 0 until routeProj.size - 1) {
@@ -471,12 +829,7 @@ class Trip3DTerrainView @JvmOverloads constructor(
                 val g0 = groundProj[i]
                 val g1 = groundProj[i + 1]
                 val col = pointColors[i]
-                curtainPaint.shader = LinearGradient(
-                    r0.sx, r0.sy, g0.sx, g0.sy,
-                    Color.argb(125, Color.red(col), Color.green(col), Color.blue(col)),
-                    Color.argb(14, Color.red(col), Color.green(col), Color.blue(col)),
-                    Shader.TileMode.CLAMP
-                )
+                curtainPaint.color = Color.argb(68, Color.red(col), Color.green(col), Color.blue(col))
                 tmpPath.reset()
                 tmpPath.moveTo(r0.sx, r0.sy)
                 tmpPath.lineTo(r1.sx, r1.sy)
@@ -485,7 +838,6 @@ class Trip3DTerrainView @JvmOverloads constructor(
                 tmpPath.close()
                 canvas.drawPath(tmpPath, curtainPaint)
             }
-            curtainPaint.shader = null
         }
 
         routeGlowPaint.strokeWidth = 9.5f * densityScale
@@ -529,9 +881,9 @@ class Trip3DTerrainView @JvmOverloads constructor(
             val th = 26f * densityScale
             val tx = sp.sx.coerceIn(tw * 0.5f + 10f * densityScale, (w - tw * 0.5f - 10f * densityScale).coerceAtLeast(tw * 0.5f + 10f * densityScale))
             val ty = (sp.sy - 26f * densityScale).coerceAtLeast(th + 8f * densityScale)
-            val rect = RectF(tx - tw * 0.5f, ty - th, tx + tw * 0.5f, ty)
-            canvas.drawRoundRect(rect, 10f * densityScale, 10f * densityScale, tooltipBgPaint)
-            canvas.drawRoundRect(rect, 10f * densityScale, 10f * densityScale, tooltipBorderPaint)
+            tmpRectF.set(tx - tw * 0.5f, ty - th, tx + tw * 0.5f, ty)
+            canvas.drawRoundRect(tmpRectF, 10f * densityScale, 10f * densityScale, tooltipBgPaint)
+            canvas.drawRoundRect(tmpRectF, 10f * densityScale, 10f * densityScale, tooltipBorderPaint)
             canvas.drawText(tipText, tx, ty - th * 0.30f, textPaint)
         }
 
@@ -545,37 +897,33 @@ class Trip3DTerrainView @JvmOverloads constructor(
         if (visualTheme == TerrainVisualTheme.PHOTO_OVERLAY && photo != null && !photo.isRecycled) {
             val srcRatio = photo.width.toFloat() / photo.height.toFloat().coerceAtLeast(1f)
             val dstRatio = w / h.coerceAtLeast(1f)
-            val srcRect = if (srcRatio > dstRatio) {
+            if (srcRatio > dstRatio) {
                 val cropW = (photo.height * dstRatio).roundToInt().coerceIn(1, photo.width)
                 val left = ((photo.width - cropW) / 2).coerceAtLeast(0)
-                Rect(left, 0, left + cropW, photo.height)
+                tmpRect.set(left, 0, left + cropW, photo.height)
             } else {
                 val cropH = (photo.width / dstRatio).roundToInt().coerceIn(1, photo.height)
                 val top = ((photo.height - cropH) / 2).coerceAtLeast(0)
-                Rect(0, top, photo.width, top + cropH)
+                tmpRect.set(0, top, photo.width, top + cropH)
             }
-            canvas.drawBitmap(photo, srcRect, RectF(0f, 0f, w, h), null)
-            bgPaint.shader = LinearGradient(
-                0f, 0f, 0f, h,
-                intArrayOf(
-                    Color.parseColor("#550B1220"),
-                    Color.parseColor("#180B1220"),
-                    Color.parseColor("#CC0B1220")
-                ),
-                floatArrayOf(0f, 0.45f, 1f),
-                Shader.TileMode.CLAMP
-            )
+            tmpRectF.set(0f, 0f, w, h)
+            canvas.drawBitmap(photo, tmpRect, tmpRectF, null)
+            bgPaint.shader = if (isExport) {
+                cachedExportPhotoOverlayShader ?: makePhotoOverlayShader(h).also { cachedExportPhotoOverlayShader = it }
+            } else {
+                cachedViewPhotoOverlayShader ?: makePhotoOverlayShader(h).also { cachedViewPhotoOverlayShader = it }
+            }
             canvas.drawRect(0f, 0f, w, h, bgPaint)
             bgPaint.shader = null
         } else {
-            val topCol = if (visualTheme == TerrainVisualTheme.NEON_GRID) "#050914" else "#0A1221"
-            val botCol = if (visualTheme == TerrainVisualTheme.NEON_GRID) "#0B162C" else "#101B2E"
-            bgPaint.shader = LinearGradient(
-                0f, 0f, 0f, h,
-                Color.parseColor(topCol),
-                Color.parseColor(botCol),
-                Shader.TileMode.CLAMP
-            )
+            val isNeon = visualTheme == TerrainVisualTheme.NEON_GRID
+            bgPaint.shader = if (isExport) {
+                if (isNeon) cachedExportNeonShader ?: makeBgShader(h, "#050914", "#0B162C").also { cachedExportNeonShader = it }
+                else cachedExportDioramaShader ?: makeBgShader(h, "#0A1221", "#101B2E").also { cachedExportDioramaShader = it }
+            } else {
+                if (isNeon) cachedViewNeonShader ?: makeBgShader(h, "#050914", "#0B162C").also { cachedViewNeonShader = it }
+                else cachedViewDioramaShader ?: makeBgShader(h, "#0A1221", "#101B2E").also { cachedViewDioramaShader = it }
+            }
             canvas.drawRect(0f, 0f, w, h, bgPaint)
             bgPaint.shader = null
             if (isExport) {
@@ -590,24 +938,23 @@ class Trip3DTerrainView @JvmOverloads constructor(
         project: (Float, Float, Float) -> ProjPt,
         densityScale: Float
     ) {
-        val projGrid = Array(gridN + 1) { gx ->
+        for (gx in 0..gridN) {
             val wx = -1.0f + (gx.toFloat() / gridN.toFloat()) * 2.0f
-            Array(gridN + 1) { gy ->
+            for (gy in 0..gridN) {
                 val wy = -1.0f + (gy.toFloat() / gridN.toFloat()) * 2.0f
-                project(wx, wy, gridHeights[gx][gy])
+                projGrid[gx][gy] = project(wx, wy, gridHeights[gx][gy])
             }
         }
 
-        data class Cell(val gx: Int, val gy: Int, val depth: Float)
-        val cells = ArrayList<Cell>(gridN * gridN)
-        for (gx in 0 until gridN) {
-            for (gy in 0 until gridN) {
-                val d = (projGrid[gx][gy].depth + projGrid[gx + 1][gy].depth +
-                    projGrid[gx][gy + 1].depth + projGrid[gx + 1][gy + 1].depth) * 0.25f
-                cells.add(Cell(gx, gy, d))
-            }
+        for (i in meshCells.indices) {
+            val c = meshCells[i]
+            val gx = c.gx
+            val gy = c.gy
+            c.depth = (projGrid[gx][gy].depth + projGrid[gx + 1][gy].depth +
+                projGrid[gx][gy + 1].depth + projGrid[gx + 1][gy + 1].depth) * 0.25f
         }
-        cells.sortBy { it.depth }
+        meshCells.sortBy { it.depth }
+        val cells = meshCells
 
         val isNeon = visualTheme == TerrainVisualTheme.NEON_GRID
         wirePaint.strokeWidth = (if (isNeon) 1.25f else 0.9f) * densityScale
@@ -659,32 +1006,37 @@ class Trip3DTerrainView @JvmOverloads constructor(
 
         if (is3DMode && !isNeon) {
             val baseZ = -0.14f
-            val frontEdges = listOf(
-                Pair(0..gridN) { i: Int -> Pair(i, gridN) },
-                Pair(0..gridN) { i: Int -> Pair(gridN, i) },
-                Pair(0..gridN) { i: Int -> Pair(i, 0) },
-                Pair(0..gridN) { i: Int -> Pair(0, i) }
-            )
-            val sortedEdges = frontEdges.sortedByDescending { (range, mapper) ->
+            var best0 = -1
+            var best1 = -1
+            var bestDepth0 = -Float.MAX_VALUE
+            var bestDepth1 = -Float.MAX_VALUE
+            for (edgeIdx in skirtIndices) {
                 var sum = 0f
-                for (i in range) {
-                    val (gx, gy) = mapper(i)
+                for (i in 0..gridN) {
+                    val gx = edgeGx(edgeIdx, i)
+                    val gy = edgeGy(edgeIdx, i)
                     sum += projGrid[gx][gy].depth
                 }
-                sum / (gridN + 1)
-            }.take(2)
-
-            for ((idx, edge) in sortedEdges.withIndex()) {
-                val mapper = edge.second
+                val avg = sum / (gridN + 1)
+                if (avg > bestDepth0) {
+                    bestDepth1 = bestDepth0; best1 = best0
+                    bestDepth0 = avg; best0 = edgeIdx
+                } else if (avg > bestDepth1) {
+                    bestDepth1 = avg; best1 = edgeIdx
+                }
+            }
+            for (idx in 0..1) {
+                val edgeIdx = if (idx == 0) best0 else best1
+                if (edgeIdx < 0) continue
                 skirtPaint.color = if (idx == 0) Color.parseColor("#111C2C") else Color.parseColor("#0D1522")
                 tmpPath.reset()
                 for (i in 0..gridN) {
-                    val (gx, gy) = mapper(i)
-                    val tp = projGrid[gx][gy]
+                    val tp = projGrid[edgeGx(edgeIdx, i)][edgeGy(edgeIdx, i)]
                     if (i == 0) tmpPath.moveTo(tp.sx, tp.sy) else tmpPath.lineTo(tp.sx, tp.sy)
                 }
                 for (i in gridN downTo 0) {
-                    val (gx, gy) = mapper(i)
+                    val gx = edgeGx(edgeIdx, i)
+                    val gy = edgeGy(edgeIdx, i)
                     val wx = -1.0f + (gx.toFloat() / gridN.toFloat()) * 2.0f
                     val wy = -1.0f + (gy.toFloat() / gridN.toFloat()) * 2.0f
                     val bp = project(wx, wy, baseZ)
@@ -696,6 +1048,18 @@ class Trip3DTerrainView @JvmOverloads constructor(
                 canvas.drawPath(tmpPath, wirePaint)
             }
         }
+    }
+
+    private fun edgeGx(edgeIdx: Int, i: Int): Int = when (edgeIdx) {
+        0, 2 -> i
+        1 -> gridN
+        else -> 0
+    }
+
+    private fun edgeGy(edgeIdx: Int, i: Int): Int = when (edgeIdx) {
+        0 -> gridN
+        2 -> 0
+        else -> i
     }
 
     private fun shadedTerrainColor(shade: Float): Int {

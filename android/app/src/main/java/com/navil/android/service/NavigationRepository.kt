@@ -548,7 +548,8 @@ class NavigationRepository(
                     polyline = route.geometry,
                     accuracyMeters = acc,
                     nowMs = System.currentTimeMillis(),
-                    isRerouting = _state.value.isRerouting
+                    isRerouting = _state.value.isRerouting,
+                    precomputedDistanceMeters = polyDist
                 )
                 if (shouldReroute) {
                     triggerReroute(origin = coord, destination = dest)
@@ -577,13 +578,14 @@ class NavigationRepository(
 
     private fun triggerReroute(origin: GeoCoord, destination: PlaceResult) {
         if (_state.value.isRerouting) return
+        val reqId = ++routeRequestId
         _state.update { it.copy(isRerouting = true) }
-        onLog("Off-route detected (>45 m). Rerouting to ${destination.name}...")
+        onLog("Off-route detected (>${BandConstants.OFF_ROUTE_ALERT_METERS.toInt()} m). Rerouting to ${destination.name}...")
         rerouteJob = repoScope.launch {
             runCatching {
                 requestRoute(origin, destination)
             }.onSuccess { newRoute ->
-                if (!_state.value.isNavigating || activeDestination != destination) {
+                if (reqId != routeRequestId || !_state.value.isNavigating || activeDestination != destination) {
                     _state.update { it.copy(isRerouting = false) }
                     return@onSuccess
                 }
@@ -592,7 +594,9 @@ class NavigationRepository(
                 onLog("Rerouted (${formatDistance(newRoute.totalDistanceMeters)} remaining).")
             }.onFailure { err ->
                 // Keep existing activeRoute alive when offline so navigation does not blank out.
-                _state.update { it.copy(isRerouting = false) }
+                if (reqId == routeRequestId) {
+                    _state.update { it.copy(isRerouting = false) }
+                }
                 onLog("Reroute skipped (offline): ${err.message}")
             }
         }
@@ -627,9 +631,10 @@ class NavigationRepository(
 
     private fun resolveCurrentStep(route: RouteData, user: GeoCoord): NavStep? {
         if (route.steps.isEmpty()) return null
-        if (stepIndex < route.steps.lastIndex) {
+        while (stepIndex < route.steps.lastIndex) {
             val d = distanceMeters(user, route.steps[stepIndex].endCoord)
-            if (turnPassDetector.isPassed(route.steps[stepIndex], d)) stepIndex++
+            if (!turnPassDetector.isPassed(route.steps[stepIndex], d)) break
+            stepIndex++
         }
         val active = route.steps[stepIndex.coerceIn(0, route.steps.lastIndex)]
         return active.copy(distanceMeters = distanceMeters(user, active.endCoord))

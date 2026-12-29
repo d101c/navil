@@ -39,6 +39,8 @@ class NavilForegroundService : Service() {
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
+        }.onFailure { err ->
+            android.util.Log.w("NavilFgService", "startForeground failed: ${err.message}")
         }
         return START_STICKY
     }

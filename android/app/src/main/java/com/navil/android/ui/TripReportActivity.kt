@@ -14,10 +14,17 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import com.navil.android.R
 import com.navil.android.data.TripHistoryManager
 import com.navil.android.data.TripRecord
 import com.navil.android.data.TripRecorder
+import com.navil.android.databinding.ActivityTripReportBinding
+import com.navil.android.model.formatDistanceMeters
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -31,58 +38,51 @@ class TripReportActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_TRIP_ID = "extra_trip_id"
+        private const val KEY_PENDING_GPX_TRIP_ID = "pending_gpx_trip_id"
     }
 
-    private lateinit var terrain3DView: Trip3DTerrainView
-    private lateinit var interactiveChartView: TripInteractiveChartView
-    private lateinit var btnMode2D: TextView
-    private lateinit var btnMode3D: TextView
-    private lateinit var btnFlyover3D: TextView
-    private lateinit var tvReportTitle: TextView
-    private lateinit var tvReportSubtitle: TextView
-    private lateinit var tabInteractive: TextView
-    private lateinit var tabSplits: TextView
-    private lateinit var tabBadges: TextView
-    private lateinit var panelInteractive: LinearLayout
-    private lateinit var panelSplits: LinearLayout
-    private lateinit var panelBadges: LinearLayout
+    private lateinit var binding: ActivityTripReportBinding
 
     private var currentRecord: TripRecord? = null
-    private var pendingGpxXml: String? = null
+    private var pendingGpxTripId: String? = null
 
     private val gpxExportLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/gpx+xml")
     ) { uri ->
-        val xml = pendingGpxXml
-        pendingGpxXml = null
-        if (uri == null || xml.isNullOrBlank()) return@registerForActivityResult
-        try {
-            contentResolver.openOutputStream(uri)?.use { out ->
-                out.write(xml.toByteArray(Charsets.UTF_8))
-            }
-            Toast.makeText(this, "GPX file saved", Toast.LENGTH_LONG).show()
-        } catch (_: Exception) {
-            Toast.makeText(this, "Failed to save GPX file", Toast.LENGTH_SHORT).show()
+        val tripId = pendingGpxTripId
+        pendingGpxTripId = null
+        if (uri == null || tripId.isNullOrBlank()) return@registerForActivityResult
+        val rec = currentRecord?.takeIf { it.id == tripId } ?: TripHistoryManager.getTripById(this, tripId)
+        val xml = rec?.let { TripRecorder.exportPointsToGpx(it.points, it.title) }
+        if (xml.isNullOrBlank()) {
+            Toast.makeText(this, "Not enough GPS data to export GPX", Toast.LENGTH_SHORT).show()
+            return@registerForActivityResult
         }
+        lifecycleScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                try {
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(xml.toByteArray(Charsets.UTF_8))
+                    } != null
+                } catch (_: Exception) {
+                    false
+                }
+            }
+            val msg = if (saved) "GPX file saved" else "Failed to save GPX file"
+            Toast.makeText(this@TripReportActivity, msg, if (saved) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString(KEY_PENDING_GPX_TRIP_ID, pendingGpxTripId)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_trip_report)
-
-        terrain3DView = findViewById(R.id.terrain3DView)
-        interactiveChartView = findViewById(R.id.interactiveChartView)
-        btnMode2D = findViewById(R.id.btnMode2D)
-        btnMode3D = findViewById(R.id.btnMode3D)
-        btnFlyover3D = findViewById(R.id.btnFlyover3D)
-        tvReportTitle = findViewById(R.id.tvReportTitle)
-        tvReportSubtitle = findViewById(R.id.tvReportSubtitle)
-        tabInteractive = findViewById(R.id.tabInteractive)
-        tabSplits = findViewById(R.id.tabSplits)
-        tabBadges = findViewById(R.id.tabBadges)
-        panelInteractive = findViewById(R.id.panelInteractive)
-        panelSplits = findViewById(R.id.panelSplits)
-        panelBadges = findViewById(R.id.panelBadges)
+        binding = ActivityTripReportBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+        pendingGpxTripId = savedInstanceState?.getString(KEY_PENDING_GPX_TRIP_ID)
 
         val tripId = intent.getStringExtra(EXTRA_TRIP_ID)
         val rec = if (!tripId.isNullOrBlank()) {
@@ -103,71 +103,71 @@ class TripReportActivity : AppCompatActivity() {
     }
 
     private fun bindTripRecord(rec: TripRecord) {
-        terrain3DView.setTripRecord(rec)
-        interactiveChartView.setTripRecord(rec)
+        binding.terrain3DView.setTripRecord(rec)
+        binding.interactiveChartView.setTripRecord(rec)
 
-        tvReportTitle.text = rec.title
+        binding.tvReportTitle.text = rec.title
         val dateStr = if (rec.endTimeMs > 0L) {
             SimpleDateFormat("dd MMM yyyy • HH:mm", Locale.US).format(Date(rec.endTimeMs))
         } else {
             "Completed"
         }
-        val distStr = formatDist(rec.distanceMeters)
-        tvReportSubtitle.text = "${rec.modeLabel} • $distStr • $dateStr"
+        val distStr = formatDistanceMeters(rec.distanceMeters)
+        binding.tvReportSubtitle.text = "${rec.modeLabel} • $distStr • $dateStr"
 
-        findViewById<TextView>(R.id.tvStatDist).text = distStr
-        findViewById<TextView>(R.id.tvStatClimb).text = "+${rec.climbMeters} m"
-        findViewById<TextView>(R.id.tvStatDuration).text =
+        binding.tvStatDist.text = distStr
+        binding.tvStatClimb.text = "+${rec.climbMeters} m"
+        binding.tvStatDuration.text =
             TripHistoryManager.formatCompactDuration(rec.durationSeconds.coerceAtLeast(0L))
-        findViewById<TextView>(R.id.tvStatMaxSpeed).text = "${rec.maxSpeedKmh} km/h"
+        binding.tvStatMaxSpeed.text = "${rec.maxSpeedKmh} km/h"
 
         populateSplitsTab(rec)
         populateBadgesTab(rec)
     }
 
     private fun wireInteractions() {
-        findViewById<View>(R.id.btnReportBack).setOnClickListener { finish() }
+        binding.btnReportBack.setOnClickListener { finish() }
 
-        btnMode2D.setOnClickListener {
-            terrain3DView.is3DMode = false
+        binding.btnMode2D.setOnClickListener {
+            binding.terrain3DView.is3DMode = false
             update2D3DToggle(is3D = false)
         }
-        btnMode3D.setOnClickListener {
-            terrain3DView.is3DMode = true
+        binding.btnMode3D.setOnClickListener {
+            binding.terrain3DView.is3DMode = true
             update2D3DToggle(is3D = true)
         }
 
-        findViewById<View>(R.id.btnReset360).setOnClickListener {
-            terrain3DView.resetCamera()
+        binding.btnReset360.setOnClickListener {
+            binding.terrain3DView.resetCamera()
             update2D3DToggle(is3D = true)
         }
 
-        btnFlyover3D.setOnClickListener {
-            terrain3DView.toggleFlyover()
+        binding.btnFlyover3D.setOnClickListener {
+            binding.terrain3DView.toggleFlyover()
         }
 
-        findViewById<View>(R.id.btnZoomIn3D).setOnClickListener {
-            terrain3DView.zoomScale *= 1.18f
+        binding.btnZoomIn3D.setOnClickListener {
+            binding.terrain3DView.zoomScale *= 1.18f
         }
-        findViewById<View>(R.id.btnZoomOut3D).setOnClickListener {
-            terrain3DView.zoomScale /= 1.18f
-        }
-
-        interactiveChartView.onScrubIndexChanged = { idx ->
-            terrain3DView.selectedIndex = idx
-        }
-        terrain3DView.onFlyoverIndexChanged = { idx ->
-            interactiveChartView.selectedIndex = idx
-        }
-        terrain3DView.onFlyoverStateChanged = { running ->
-            btnFlyover3D.text = if (running) "Pause 3D" else "Flyover 3D"
+        binding.btnZoomOut3D.setOnClickListener {
+            binding.terrain3DView.zoomScale /= 1.18f
         }
 
-        tabInteractive.setOnClickListener { selectTab(0) }
-        tabSplits.setOnClickListener { selectTab(1) }
-        tabBadges.setOnClickListener { selectTab(2) }
+        binding.interactiveChartView.onScrubIndexChanged = { idx ->
+            binding.terrain3DView.selectedIndex = idx
+        }
+        binding.terrain3DView.onFlyoverIndexChanged = { idx ->
+            binding.interactiveChartView.selectedIndex = idx
+        }
+        binding.terrain3DView.onFlyoverStateChanged = { running ->
+            binding.btnFlyover3D.text = if (running) "Pause 3D" else "Flyover 3D"
+        }
 
-        findViewById<View>(R.id.btnEditTitle).setOnClickListener {
+        binding.tabInteractive.setOnClickListener { selectTab(0) }
+        binding.tabSplits.setOnClickListener { selectTab(1) }
+        binding.tabBadges.setOnClickListener { selectTab(2) }
+
+        binding.btnEditTitle.setOnClickListener {
             val rec = currentRecord ?: return@setOnClickListener
             val input = EditText(this).apply {
                 setText(rec.title)
@@ -180,7 +180,7 @@ class TripReportActivity : AppCompatActivity() {
                     val updated = input.text.toString().trim()
                     if (updated.isNotBlank()) {
                         currentRecord = rec.copy(title = updated)
-                        tvReportTitle.text = updated
+                        binding.tvReportTitle.text = updated
                         TripHistoryManager.updateTitle(this, rec.id, updated)
                     }
                 }
@@ -188,70 +188,76 @@ class TripReportActivity : AppCompatActivity() {
                 .show()
         }
 
-        findViewById<View>(R.id.btnOpenShareStudio).setOnClickListener {
+        binding.btnOpenShareStudio.setOnClickListener {
             val rec = currentRecord ?: return@setOnClickListener
             val intent = Intent(this, ShareStudio3DActivity::class.java).apply {
                 putExtra(EXTRA_TRIP_ID, rec.id)
                 putExtra(ShareStudio3DActivity.EXTRA_TITLE, rec.title)
-                putExtra(ShareStudio3DActivity.EXTRA_YAW, terrain3DView.yawDeg)
-                putExtra(ShareStudio3DActivity.EXTRA_PITCH, terrain3DView.pitchDeg)
+                putExtra(ShareStudio3DActivity.EXTRA_YAW, binding.terrain3DView.yawDeg)
+                putExtra(ShareStudio3DActivity.EXTRA_PITCH, binding.terrain3DView.pitchDeg)
             }
             startActivity(intent)
         }
 
-        findViewById<View>(R.id.btnExportReportGpx).setOnClickListener {
+        binding.btnExportReportGpx.setOnClickListener {
             val rec = currentRecord ?: return@setOnClickListener
-            val xml = TripRecorder.exportPointsToGpx(rec.points, rec.title)
-            if (xml == null) {
+            if (rec.points.size < 2) {
                 Toast.makeText(this, "Not enough GPS data to export GPX", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
-            pendingGpxXml = xml
+            pendingGpxTripId = rec.id
             val safeName = rec.title.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(32).ifBlank { "trip" } + ".gpx"
             try {
                 gpxExportLauncher.launch(safeName)
             } catch (_: Exception) {
+                pendingGpxTripId = null
                 Toast.makeText(this, "Could not open save dialog", Toast.LENGTH_SHORT).show()
             }
         }
     }
 
     private fun update2D3DToggle(is3D: Boolean) {
+        val muted = ContextCompat.getColor(this, R.color.navil_report_text_muted)
         if (is3D) {
-            btnMode3D.setBackgroundResource(R.drawable.bg_pill_teal)
-            btnMode3D.setTextColor(Color.WHITE)
-            btnMode2D.background = null
-            btnMode2D.setTextColor(Color.parseColor("#94A3B8"))
+            binding.btnMode3D.setBackgroundResource(R.drawable.bg_pill_teal)
+            binding.btnMode3D.setTextColor(Color.WHITE)
+            binding.btnMode2D.background = null
+            binding.btnMode2D.setTextColor(muted)
         } else {
-            btnMode2D.setBackgroundResource(R.drawable.bg_pill_teal)
-            btnMode2D.setTextColor(Color.WHITE)
-            btnMode3D.background = null
-            btnMode3D.setTextColor(Color.parseColor("#94A3B8"))
+            binding.btnMode2D.setBackgroundResource(R.drawable.bg_pill_teal)
+            binding.btnMode2D.setTextColor(Color.WHITE)
+            binding.btnMode3D.background = null
+            binding.btnMode3D.setTextColor(muted)
         }
     }
 
     private fun selectTab(index: Int) {
-        val tabs = listOf(tabInteractive, tabSplits, tabBadges)
-        val panels = listOf(panelInteractive, panelSplits, panelBadges)
+        val muted = ContextCompat.getColor(this, R.color.navil_report_text_muted)
+        val tabs = listOf(binding.tabInteractive, binding.tabSplits, binding.tabBadges)
+        val panels = listOf(binding.panelInteractive, binding.panelSplits, binding.panelBadges)
         for (i in tabs.indices) {
             val active = i == index
             tabs[i].setBackgroundResource(if (active) R.drawable.bg_pill_teal else R.drawable.bg_pill_dark)
-            tabs[i].setTextColor(if (active) Color.WHITE else Color.parseColor("#94A3B8"))
+            tabs[i].setTextColor(if (active) Color.WHITE else muted)
             panels[i].visibility = if (active) View.VISIBLE else View.GONE
         }
     }
 
     private fun populateSplitsTab(rec: TripRecord) {
-        panelSplits.removeAllViews()
+        binding.panelSplits.removeAllViews()
         val splits = TripHistoryManager.computeKmSplits(rec)
         val ds = resources.displayMetrics.density
+        val muted = ContextCompat.getColor(this, R.color.navil_report_text_muted)
+        val secondary = ContextCompat.getColor(this, R.color.navil_report_text_secondary)
+        val eleColor = ContextCompat.getColor(this, R.color.navil_report_accent_ele)
+        val spdColor = ContextCompat.getColor(this, R.color.navil_report_accent_spd)
         if (splits.isEmpty()) {
             val tv = TextView(this).apply {
                 text = "No kilometer split data available."
-                setTextColor(Color.parseColor("#94A3B8"))
+                setTextColor(muted)
                 setPadding(0, (16 * ds).roundToInt(), 0, (16 * ds).roundToInt())
             }
-            panelSplits.addView(tv)
+            binding.panelSplits.addView(tv)
             return
         }
         val maxSpd = splits.maxOf { it.avgSpeedKmh }.coerceAtLeast(1.0)
@@ -287,7 +293,7 @@ class TripReportActivity : AppCompatActivity() {
                     TripHistoryManager.formatCompactDuration(s.durationSeconds.coerceAtLeast(0L)),
                     s.climbMeters
                 )
-                setTextColor(Color.parseColor("#CBD5E1"))
+                setTextColor(secondary)
                 textSize = 11.5f
             }
             val barTrack = LinearLayout(this).apply {
@@ -299,7 +305,7 @@ class TripReportActivity : AppCompatActivity() {
             }
             val ratio = (s.avgSpeedKmh / maxSpd).toFloat().coerceIn(0.08f, 1f)
             val barFill = View(this).apply {
-                setBackgroundColor(if (s.climbMeters >= 35) Color.parseColor("#FF7043") else Color.parseColor("#00E5FF"))
+                setBackgroundColor(if (s.climbMeters >= 35) eleColor else spdColor)
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, ratio)
             }
             val barRest = View(this).apply {
@@ -312,21 +318,24 @@ class TripReportActivity : AppCompatActivity() {
 
             row.addView(tvKm)
             row.addView(barContainer)
-            panelSplits.addView(row)
+            binding.panelSplits.addView(row)
         }
     }
 
     private fun populateBadgesTab(rec: TripRecord) {
-        panelBadges.removeAllViews()
+        binding.panelBadges.removeAllViews()
         val badges = TripHistoryManager.computeBadges(rec)
         val ds = resources.displayMetrics.density
+        val muted = ContextCompat.getColor(this, R.color.navil_report_text_muted)
+        val secondary = ContextCompat.getColor(this, R.color.navil_report_text_secondary)
+        val spdColor = ContextCompat.getColor(this, R.color.navil_report_accent_spd)
         if (badges.isEmpty()) {
             val tv = TextView(this).apply {
                 text = "No badges earned for this trip yet."
-                setTextColor(Color.parseColor("#94A3B8"))
+                setTextColor(muted)
                 setPadding(0, (16 * ds).roundToInt(), 0, (16 * ds).roundToInt())
             }
-            panelBadges.addView(tv)
+            binding.panelBadges.addView(tv)
             return
         }
         for (b in badges) {
@@ -351,13 +360,13 @@ class TripReportActivity : AppCompatActivity() {
             }
             val tvTitle = TextView(this).apply {
                 text = b.title
-                setTextColor(Color.parseColor("#94A3B8"))
+                setTextColor(muted)
                 textSize = 11.5f
                 setTypeface(null, Typeface.BOLD)
             }
             val tvSub = TextView(this).apply {
                 text = b.subtitle
-                setTextColor(Color.parseColor("#CBD5E1"))
+                setTextColor(secondary)
                 textSize = 11.5f
             }
             col.addView(tvTitle)
@@ -369,7 +378,7 @@ class TripReportActivity : AppCompatActivity() {
                     try {
                         Color.parseColor(b.accentColorHex)
                     } catch (_: Exception) {
-                        Color.parseColor("#00E5FF")
+                        spdColor
                     }
                 )
                 textSize = 15f
@@ -378,11 +387,7 @@ class TripReportActivity : AppCompatActivity() {
             card.addView(tvIcon)
             card.addView(col)
             card.addView(tvVal)
-            panelBadges.addView(card)
+            binding.panelBadges.addView(card)
         }
     }
-
-    private fun formatDist(meters: Double): String =
-        if (meters >= 1000.0) String.format(Locale.US, "%.1f km", meters / 1000.0)
-        else "${meters.coerceAtLeast(0.0).roundToInt()} m"
 }

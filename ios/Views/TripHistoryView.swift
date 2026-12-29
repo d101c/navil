@@ -101,11 +101,15 @@ struct TripHistoryView: View {
         return "\(Int(meters.rounded())) m"
     }
 
-    private func formatDate(_ ms: Int64) -> String {
+    private static let tripDateFormatter: DateFormatter = {
         let df = DateFormatter()
         df.dateStyle = .medium
         df.timeStyle = .short
-        return df.string(from: Date(timeIntervalSince1970: Double(ms) / 1000.0))
+        return df
+    }()
+
+    private func formatDate(_ ms: Int64) -> String {
+        Self.tripDateFormatter.string(from: Date(timeIntervalSince1970: Double(ms) / 1000.0))
     }
 }
 

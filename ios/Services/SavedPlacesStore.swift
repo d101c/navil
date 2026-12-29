@@ -2,6 +2,7 @@ import Combine
 import CoreLocation
 import Foundation
 import MapKit
+import os
 
 struct SavedPlaceEntry: Codable, Equatable, Identifiable {
     let name: String
@@ -33,10 +34,11 @@ struct SavedPlaceEntry: Codable, Equatable, Identifiable {
 
     static func fromMapItem(_ item: MKMapItem) -> SavedPlaceEntry {
         let coord = item.placemark.coordinate
-        let name = item.name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawName = item.name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedName = (rawName?.isEmpty == false ? rawName : nil) ?? "Destination"
         let title = item.placemark.title?.trimmingCharacters(in: .whitespacesAndNewlines)
         return SavedPlaceEntry(
-            name: (name?.isEmpty == false ? name! : "Destination"),
+            name: resolvedName,
             subtitle: title ?? "",
             latitude: coord.latitude,
             longitude: coord.longitude
@@ -44,11 +46,7 @@ struct SavedPlaceEntry: Codable, Equatable, Identifiable {
     }
 
     private static func distanceMeters(from a: SavedPlaceEntry, to b: SavedPlaceEntry) -> Double {
-        let earthRadius = 6_371_000.0
-        let avgLatRad = ((a.latitude + b.latitude) * 0.5) * .pi / 180.0
-        let dx = (b.longitude - a.longitude) * (.pi / 180.0) * cos(avgLatRad) * earthRadius
-        let dy = (b.latitude - a.latitude) * (.pi / 180.0) * earthRadius
-        return hypot(dx, dy)
+        GeoMath.equirectangularDistanceMeters(lat1: a.latitude, lon1: a.longitude, lat2: b.latitude, lon2: b.longitude)
     }
 }
 
@@ -114,15 +112,23 @@ struct SavedPlacesModel: Codable, Equatable {
 final class SavedPlacesStore: ObservableObject {
     static let storageKey = "navil_saved_places_json"
 
+    private static let logger = Logger(subsystem: "com.navil.app", category: "SavedPlacesStore")
+
     @Published private(set) var model: SavedPlacesModel
 
     private let defaults: UserDefaults
+    private var loadFailed = false
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        if let raw = defaults.data(forKey: Self.storageKey),
-           let decoded = try? JSONDecoder().decode(SavedPlacesModel.self, from: raw) {
-            self.model = decoded
+        if let raw = defaults.data(forKey: Self.storageKey) {
+            do {
+                self.model = try JSONDecoder().decode(SavedPlacesModel.self, from: raw)
+            } catch {
+                Self.logger.error("Failed to decode saved places: \(error.localizedDescription, privacy: .public)")
+                self.model = SavedPlacesModel()
+                self.loadFailed = true
+            }
         } else {
             self.model = SavedPlacesModel()
         }
@@ -153,7 +159,15 @@ final class SavedPlacesStore: ObservableObject {
     }
 
     private func persist() {
-        guard let encoded = try? JSONEncoder().encode(model) else { return }
-        defaults.set(encoded, forKey: Self.storageKey)
+        guard !loadFailed else {
+            Self.logger.warning("Skipping saved places persist to avoid overwriting unreadable data")
+            return
+        }
+        do {
+            let encoded = try JSONEncoder().encode(model)
+            defaults.set(encoded, forKey: Self.storageKey)
+        } catch {
+            Self.logger.error("Failed to encode saved places: \(error.localizedDescription, privacy: .public)")
+        }
     }
 }

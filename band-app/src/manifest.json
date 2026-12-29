@@ -23,7 +23,7 @@
     }
   ],
   "config": {
-    "logLevel": "log",
+    "logLevel": "warn",
     "designWidth": 192
   },
   "router": {

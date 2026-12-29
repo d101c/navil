@@ -84,6 +84,30 @@ class TripInteractiveChartView @JvmOverloads constructor(
     private val elePath = Path()
     private val eleFillPath = Path()
     private val spdPath = Path()
+    private val pillRect = RectF()
+    private var eleFillShader: LinearGradient? = null
+
+    private fun padLeftPx(ds: Float) = 38f * ds
+    private fun padRightPx(ds: Float) = 34f * ds
+    private fun padTopPx(ds: Float) = 26f * ds
+    private fun padBotPx(ds: Float) = 20f * ds
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (h <= 0) {
+            eleFillShader = null
+            return
+        }
+        val ds = resources.displayMetrics.density
+        val topPad = padTopPx(ds)
+        val bottomY = h - padBotPx(ds)
+        eleFillShader = LinearGradient(
+            0f, topPad, 0f, bottomY,
+            Color.parseColor("#88FF7043"),
+            Color.parseColor("#08FF7043"),
+            Shader.TileMode.CLAMP
+        )
+    }
 
     fun setTripRecord(trip: TripRecord) {
         points = trip.points
@@ -135,8 +159,8 @@ class TripInteractiveChartView @JvmOverloads constructor(
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (points.size < 2) return super.onTouchEvent(event)
         val ds = resources.displayMetrics.density
-        val leftPad = 36f * ds
-        val rightPad = 32f * ds
+        val leftPad = padLeftPx(ds)
+        val rightPad = padRightPx(ds)
         val chartW = (width - leftPad - rightPad).coerceAtLeast(1f)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
@@ -171,10 +195,10 @@ class TripInteractiveChartView @JvmOverloads constructor(
             return
         }
 
-        val leftPad = 38f * ds
-        val rightPad = 34f * ds
-        val topPad = 26f * ds
-        val botPad = 20f * ds
+        val leftPad = padLeftPx(ds)
+        val rightPad = padRightPx(ds)
+        val topPad = padTopPx(ds)
+        val botPad = padBotPx(ds)
         val chartW = (width - leftPad - rightPad).coerceAtLeast(1f)
         val chartH = (height - topPad - botPad).coerceAtLeast(1f)
         val bottomY = topPad + chartH
@@ -219,12 +243,7 @@ class TripInteractiveChartView @JvmOverloads constructor(
         eleFillPath.lineTo(leftPad + chartW, bottomY)
         eleFillPath.close()
 
-        eleFillPaint.shader = LinearGradient(
-            0f, topPad, 0f, bottomY,
-            Color.parseColor("#88FF7043"),
-            Color.parseColor("#08FF7043"),
-            Shader.TileMode.CLAMP
-        )
+        eleFillPaint.shader = eleFillShader
         canvas.drawPath(eleFillPath, eleFillPaint)
         eleFillPaint.shader = null
 
@@ -270,8 +289,8 @@ class TripInteractiveChartView @JvmOverloads constructor(
             val pw = pillTextPaint.measureText(pillTxt) + 18f * ds
             val ph = 20f * ds
             val px = sx.coerceIn(leftPad + pw * 0.5f, (leftPad + chartW - pw * 0.5f).coerceAtLeast(leftPad + pw * 0.5f))
-            val rect = RectF(px - pw * 0.5f, 2f * ds, px + pw * 0.5f, 2f * ds + ph)
-            canvas.drawRoundRect(rect, 8f * ds, 8f * ds, pillBgPaint)
+            pillRect.set(px - pw * 0.5f, 2f * ds, px + pw * 0.5f, 2f * ds + ph)
+            canvas.drawRoundRect(pillRect, 8f * ds, 8f * ds, pillBgPaint)
             pillTextPaint.color = Color.WHITE
             canvas.drawText(pillTxt, px, 2f * ds + ph * 0.72f, pillTextPaint)
         }

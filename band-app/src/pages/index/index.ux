@@ -170,39 +170,40 @@ import vibrator from '@system.vibrator'
 import brightness from '@system.brightness'
 import file from '@system.file'
 
-const ARROWS = {
-  STRAIGHT: '/common/arrows/straight.png',
-  TURN_LEFT: '/common/arrows/left.png',
-  TURN_RIGHT: '/common/arrows/right.png',
-  SLIGHT_LEFT: '/common/arrows/slight_left.png',
-  SLIGHT_RIGHT: '/common/arrows/slight_right.png',
-  U_TURN: '/common/arrows/uturn.png',
-  ARRIVE: '/common/arrows/arrive.png',
-  SHARP_LEFT: '/common/arrows/sharp_left.png',
-  SHARP_RIGHT: '/common/arrows/sharp_right.png',
-  KEEP_LEFT: '/common/arrows/keep_left.png',
-  KEEP_RIGHT: '/common/arrows/keep_right.png',
-  FORK_LEFT: '/common/arrows/fork_left.png',
-  FORK_RIGHT: '/common/arrows/fork_right.png',
-  ROUNDABOUT: '/common/arrows/roundabout.png'
+const ARROW_FILES = {
+  STRAIGHT: 'straight.png',
+  TURN_LEFT: 'left.png',
+  TURN_RIGHT: 'right.png',
+  SLIGHT_LEFT: 'slight_left.png',
+  SLIGHT_RIGHT: 'slight_right.png',
+  U_TURN: 'uturn.png',
+  ARRIVE: 'arrive.png',
+  SHARP_LEFT: 'sharp_left.png',
+  SHARP_RIGHT: 'sharp_right.png',
+  KEEP_LEFT: 'keep_left.png',
+  KEEP_RIGHT: 'keep_right.png',
+  FORK_LEFT: 'fork_left.png',
+  FORK_RIGHT: 'fork_right.png',
+  ROUNDABOUT: 'roundabout.png'
 }
 
-const LAND_ARROWS = {
-  STRAIGHT: '/common/arrows_land/straight.png',
-  TURN_LEFT: '/common/arrows_land/left.png',
-  TURN_RIGHT: '/common/arrows_land/right.png',
-  SLIGHT_LEFT: '/common/arrows_land/slight_left.png',
-  SLIGHT_RIGHT: '/common/arrows_land/slight_right.png',
-  U_TURN: '/common/arrows_land/uturn.png',
-  ARRIVE: '/common/arrows_land/arrive.png',
-  SHARP_LEFT: '/common/arrows_land/sharp_left.png',
-  SHARP_RIGHT: '/common/arrows_land/sharp_right.png',
-  KEEP_LEFT: '/common/arrows_land/keep_left.png',
-  KEEP_RIGHT: '/common/arrows_land/keep_right.png',
-  FORK_LEFT: '/common/arrows_land/fork_left.png',
-  FORK_RIGHT: '/common/arrows_land/fork_right.png',
-  ROUNDABOUT: '/common/arrows_land/roundabout.png'
+function buildArrowMap(dir) {
+  const map = {}
+  const keys = Object.keys(ARROW_FILES)
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i]
+    map[k] = `/common/${dir}/${ARROW_FILES[k]}`
+  }
+  return map
 }
+
+const ARROWS = buildArrowMap('arrows')
+const LAND_ARROWS = buildArrowMap('arrows_land')
+
+const PROGRESS_TRACK_PORTRAIT = 140
+const PROGRESS_TRACK_LAND = 298
+const RX_TIMEOUT_MS = 10000
+const MAX_MAP_B64_LEN = 16384
 
 const D_W = 40
 const S_W = 32
@@ -275,9 +276,31 @@ function decodeBase64ToUint8(b64) {
   return out
 }
 
+const SPRITE_DESC_CACHE = {}
+
+function buildSpriteDescriptors(prefix, w, hMap) {
+  const map = {}
+  const keys = Object.keys(hMap)
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i]
+    map[key] = { src: `/common/sprites/${prefix}_${key}.png`, w: w, h: hMap[key] }
+  }
+  return map
+}
+
+function getSpriteMap(prefix, w, hMap) {
+  let map = SPRITE_DESC_CACHE[prefix]
+  if (!map) {
+    map = buildSpriteDescriptors(prefix, w, hMap)
+    SPRITE_DESC_CACHE[prefix] = map
+  }
+  return map
+}
+
 function toSprites(text, prefix, w, hMap) {
   const out = []
   const s = String(text || '').toLowerCase()
+  const descMap = getSpriteMap(prefix, w, hMap)
   const unitMatch = s.match(/([a-z]+)\s*$/)
   let body = s
   let unit = ''
@@ -292,8 +315,8 @@ function toSprites(text, prefix, w, hMap) {
     else if (ch === ':') key = 'colon'
     else if (ch === '-') key = 'dash'
     else if (ch >= 'a' && ch <= 'z') key = ch
-    if (key && hMap[key]) {
-      out.push({ src: `/common/sprites/${prefix}_${key}.png`, w: w, h: hMap[key] })
+    if (key && descMap[key]) {
+      out.push(descMap[key])
     }
   }
   for (let i = 0; i < body.length; i++) {
@@ -305,7 +328,7 @@ function toSprites(text, prefix, w, hMap) {
   if (unit) {
     let allMapped = true
     for (let i = 0; i < unit.length; i++) {
-      if (!hMap[unit[i]]) {
+      if (!descMap[unit[i]]) {
         allMapped = false
         break
       }
@@ -359,12 +382,14 @@ export default {
   onInit() {
     this.peekTimer = null
     this.callTimer = null
+    this.clockTimer = null
     this.keepOnState = null
     // Non-reactive internal state (avoids QuickApp watcher churn on every chunk/tick)
     this._rxId = -1
     this._rxTotal = 0
     this._rxGot = 0
     this._rxParts = []
+    this._rxStartedAt = 0
     this._mapWriting = false
     this._mapWriteStartedAt = 0
     this._mapWriteToken = 0
@@ -385,8 +410,6 @@ export default {
     this._lastProgKey = ''
     this._pStreet = ''
     this._pSpeedColor = '#ffffff'
-    this._pProgressWidth = 8
-    this._pProgressColor = '#14b8a6'
     this._pArrowSrc = ARROWS.STRAIGHT
     this._pNextArrowSrc = ''
     this._pNextDistance = ''
@@ -394,269 +417,11 @@ export default {
     this._pStatus = 'Standby'
     this._pStatusColor = '#5eead4'
     this.updateClock()
-    setInterval(() => this.updateClock(), 15000)
+    this.clockTimer = setInterval(() => this.updateClock(), 15000)
     this.purgeMapFiles()
 
     const conn = interconnect.instance()
-    conn.onmessage = (event) => {
-      let msg = null
-      try {
-        msg = (typeof event.data === 'string') ? JSON.parse(event.data) : event.data
-      } catch (e) {
-        this._pStatus = 'Bad JSON'
-        if (!this._isLandscape && this.status !== 'Bad JSON') this.status = 'Bad JSON'
-        return
-      }
-      if (!msg) return
-
-      if (msg.type === 'call') {
-        if (msg.state === 'ringing') {
-          this.clearCallTimer()
-          this.callCaller = (typeof msg.caller === 'string' && msg.caller.length > 0) ? msg.caller : 'Incoming Call'
-          this.callApp = (typeof msg.app === 'string' && msg.app.length > 0) ? msg.app : 'Phone'
-          this.showCall = true
-          if (this._appShown) this.setScreenKeepOn(true)
-          this.playVibration('double')
-          this.callTimer = setTimeout(() => {
-            this.dismissCall()
-          }, 25000)
-        } else if (msg.state === 'end') {
-          this.dismissCall()
-        }
-        return
-      }
-
-      if (msg.type === 'idle') {
-        this.clearPeekTimer()
-        this._serverSleep = false
-        if (this.isSleeping) this.isSleeping = false
-        if (this._appShown) this.setScreenKeepOn(true)
-        if (!this.isIdle) this.isIdle = true
-        if (this.showPortrait) this.showPortrait = false
-        if (this.showLandscape) this.showLandscape = false
-        if (this.showProgress) this.showProgress = false
-        if (this.showActions) this.showActions = false
-        if (this.ttsMuted) this.ttsMuted = false
-        if (this.roundaboutExit !== 0) this.roundaboutExit = 0
-        if (this.landExitSrc !== '') this.landExitSrc = ''
-        this._pShowNextTurn = false
-        this._pNextArrowSrc = ''
-        this._pNextDistance = ''
-        if (this.showNextTurn) this.showNextTurn = false
-        if (this.nextArrowSrc !== '') this.nextArrowSrc = ''
-        if (this.nextDistance !== '') this.nextDistance = ''
-        if (this._offRoute) {
-          this._offRoute = false
-          this._pStatusColor = '#5eead4'
-          this._pProgressColor = '#14b8a6'
-          if (this.statusColor !== '#5eead4') this.statusColor = '#5eead4'
-          if (this.progressColor !== '#14b8a6') this.progressColor = '#14b8a6'
-        }
-        this._isOverspeed = false
-        this._progPct = 0
-        this._progMode = 'gradient'
-        this._lastProgKey = ''
-        this.landProgSegs = []
-        this.portProgSegs = []
-        this._lastNavStatus = 'Live'
-        this._pStreet = ''
-        this._pSpeedColor = '#ffffff'
-        this._pStatus = 'Standby'
-        if (this.street !== '') this.street = ''
-        if (this.speedColor !== '#ffffff') this.speedColor = '#ffffff'
-        this.speedUnitSrc = speedUnitSprite(this.unit, false)
-        this.speedSprites = toSprites(this.speed, 's', S_W, S_H)
-        if (this.showMapImage) this.showMapImage = false
-        const old = this.mapSrc
-        const prev = this._prevMapUri
-        this._prevMapUri = ''
-        this._mapWriting = false
-        this._mapWriteStartedAt = 0
-        this._mapWriteToken++
-        this._pendingMap = null
-        if (this.mapSrc !== '') this.mapSrc = ''
-        this._rxId = -1
-        if (this.status !== 'Standby') this.status = 'Standby'
-        this.updateStatusBadge(msg)
-        if (old) {
-          try { file.delete({ uri: old }) } catch (e) {}
-        }
-        if (prev && prev !== old) {
-          try { file.delete({ uri: prev }) } catch (e) {}
-        }
-        return
-      }
-
-      if (msg.orientation === 'landscape' || msg.orientation === 'portrait') {
-        const land = (msg.orientation === 'landscape')
-        if (this._isLandscape !== land) {
-          if (this.mapSrc !== '') this.mapSrc = ''
-          if (this.showMapImage) this.showMapImage = false
-        }
-        this._isLandscape = land
-        this._isPortrait = !land
-        if (!this.isIdle) {
-          if (this.showLandscape !== land) this.showLandscape = land
-          if (this.showPortrait !== !land) this.showPortrait = !land
-          if (!land) this.flushPortraitState()
-          this.syncProgressBars(true)
-        }
-      }
-
-      if (msg.type === 'nav' || msg.type === 'vec') {
-        if (this.isIdle) this.isIdle = false
-        if (this.showLandscape !== this._isLandscape) this.showLandscape = this._isLandscape
-        if (this.showPortrait !== !this._isLandscape) {
-          this.showPortrait = !this._isLandscape
-          if (this.showPortrait) this.flushPortraitState()
-        }
-        // Sprite lists and image sources are only touched on change; each rewrite redraws them.
-        const nextOverspeed = (msg.overspeed !== undefined) ? (msg.overspeed === true) : this._isOverspeed
-        const speedChanged = (msg.speed !== undefined && String(msg.speed) !== this.speed)
-        const unitChanged = (typeof msg.unit === 'string' && msg.unit.length > 0 && msg.unit !== this.unit)
-        const overspeedChanged = (nextOverspeed !== this._isOverspeed)
-        if (speedChanged) this.speed = String(msg.speed)
-        if (unitChanged) this.unit = msg.unit
-        if (overspeedChanged) this._isOverspeed = nextOverspeed
-        if (speedChanged || overspeedChanged) {
-          this.speedSprites = toSprites(this.speed, this._isOverspeed ? 's_red' : 's', S_W, S_H)
-        }
-        if (unitChanged || overspeedChanged) {
-          this.speedUnitSrc = speedUnitSprite(this.unit, this._isOverspeed)
-        }
-        const nextSpeedColor = this._isOverspeed ? '#f87171' : '#ffffff'
-        this._pSpeedColor = nextSpeedColor
-        if (this.showPortrait && this.speedColor !== nextSpeedColor) {
-          this.speedColor = nextSpeedColor
-        }
-        if (msg.distance && msg.distance !== this.distance) {
-          this.distance = msg.distance
-          this.distSprites = toSprites(this.distance, 'd', D_W, D_H)
-        }
-        if (msg.street !== undefined) {
-          const nextStreet = (typeof msg.street === 'string' && msg.street !== 'Waiting for phone...') ? msg.street : ''
-          this._pStreet = nextStreet
-          if (this.showPortrait && nextStreet !== this.street) {
-            this.street = nextStreet
-          }
-        }
-        let arrowsOnlyChanged = false
-        if (msg.arrowsOnly !== undefined) {
-          const nextArrowsOnly = (msg.arrowsOnly === true)
-          if (nextArrowsOnly !== this.arrowsOnly) {
-            this.arrowsOnly = nextArrowsOnly
-            arrowsOnlyChanged = true
-            const nextShow = !nextArrowsOnly && this.mapSrc.length > 0
-            if (this.showMapImage !== nextShow) this.showMapImage = nextShow
-          }
-        }
-        if (msg.maneuver && ARROWS[msg.maneuver] && ARROWS[msg.maneuver] !== this._pArrowSrc) {
-          this._pArrowSrc = ARROWS[msg.maneuver]
-          if (this.showPortrait) this.arrowSrc = this._pArrowSrc
-          if (this.landArrowSrc !== LAND_ARROWS[msg.maneuver]) this.landArrowSrc = LAND_ARROWS[msg.maneuver]
-        }
-        if (msg.roundaboutExit !== undefined) {
-          const nextExit = (typeof msg.roundaboutExit === 'number' && isFinite(msg.roundaboutExit) && msg.roundaboutExit > 0) ? Math.floor(msg.roundaboutExit) : 0
-          if (this.roundaboutExit !== nextExit) {
-            this.roundaboutExit = nextExit
-            const nextExitSrc = resolveLandExitSprite(nextExit)
-            if (this.landExitSrc !== nextExitSrc) this.landExitSrc = nextExitSrc
-          }
-        }
-        if (msg.nextManeuver !== undefined || msg.nextDistance !== undefined) {
-          const nextArrow = (msg.nextManeuver !== undefined)
-            ? ((typeof msg.nextManeuver === 'string' && ARROWS[msg.nextManeuver]) ? ARROWS[msg.nextManeuver] : '')
-            : this._pNextArrowSrc
-          const nextDist = (msg.nextDistance !== undefined)
-            ? ((typeof msg.nextDistance === 'string') ? msg.nextDistance : '')
-            : this._pNextDistance
-          if (nextArrow) {
-            this._pNextArrowSrc = nextArrow
-            this._pNextDistance = nextDist
-            this._pShowNextTurn = true
-            if (this.showPortrait) {
-              if (this.nextArrowSrc !== nextArrow) this.nextArrowSrc = nextArrow
-              if (this.nextDistance !== nextDist) this.nextDistance = nextDist
-              if (!this.showNextTurn) this.showNextTurn = true
-            }
-          } else if (this._pShowNextTurn) {
-            this._pShowNextTurn = false
-            this._pNextArrowSrc = ''
-            this._pNextDistance = ''
-            if (this.showPortrait) {
-              if (this.showNextTurn) this.showNextTurn = false
-              if (this.nextArrowSrc !== '') this.nextArrowSrc = ''
-              if (this.nextDistance !== '') this.nextDistance = ''
-            }
-          }
-        }
-        if (typeof msg.ttsMuted === 'boolean' && this.ttsMuted !== msg.ttsMuted) {
-          this.ttsMuted = msg.ttsMuted
-        }
-        this.updateStatusBadge(msg)
-        if (msg.offRoute !== undefined) {
-          const nextOffRoute = (msg.offRoute === true)
-          if (this._offRoute !== nextOffRoute) {
-            this._offRoute = nextOffRoute
-            this._pStatusColor = nextOffRoute ? '#f87171' : '#5eead4'
-            this._pProgressColor = nextOffRoute ? '#ef4444' : '#14b8a6'
-            if (this.showPortrait) {
-              if (this.statusColor !== this._pStatusColor) this.statusColor = this._pStatusColor
-              if (this.progressColor !== this._pProgressColor) this.progressColor = this._pProgressColor
-            }
-          }
-        }
-        this._progMode = this._offRoute ? 'offroute' : (this._isOverspeed ? 'overspeed' : 'gradient')
-        if (msg.progress !== undefined) {
-          if (typeof msg.progress === 'number' && isFinite(msg.progress) && msg.progress >= 0) {
-            const pct = Math.min(100, Math.max(0, msg.progress))
-            this._progPct = Math.round(pct)
-            if (!this.showProgress) this.showProgress = true
-          } else {
-            this._progPct = 0
-            if (this.showProgress) this.showProgress = false
-          }
-        }
-        this.syncProgressBars(arrowsOnlyChanged)
-        if (msg.statusText !== undefined) {
-          const nextStatus = (typeof msg.statusText === 'string' && msg.statusText.length > 0) ? msg.statusText : 'Live'
-          this._lastNavStatus = nextStatus
-          if (this._pStatus !== nextStatus && !this._pStatus.startsWith('FE:') && !this._pStatus.startsWith('CE:')) {
-            this._pStatus = nextStatus
-            if (this.showPortrait && this.status !== nextStatus) this.status = nextStatus
-          }
-        }
-        // Dropping keepScreenOn with a pure-black overlay lets Vela turn off the AMOLED backlight.
-        if (msg.vibrate || msg.sleep === false) {
-          this.clearPeekTimer()
-          this._serverSleep = false
-          if (this.isSleeping) this.isSleeping = false
-          this.setScreenKeepOn(true)
-        } else if (msg.sleep === true) {
-          this._serverSleep = true
-          if (Date.now() >= this._peekUntil) {
-            if (!this.isSleeping) this.isSleeping = true
-            this.setScreenKeepOn(false)
-          }
-        }
-        if (msg.vibrate) {
-          this.playVibration(msg.vibrate)
-        }
-      } else if (msg.type === 'jb') {
-        this._rxId = msg.id
-        this._rxTotal = msg.n || 0
-        this._rxGot = 0
-        this._rxParts = []
-      } else if (msg.type === 'jc' && msg.id === this._rxId) {
-        if (this._rxParts[msg.i] === undefined) this._rxGot++
-        this._rxParts[msg.i] = msg.d || ''
-        if (this._rxGot === this._rxTotal) {
-          const parts = this._rxParts
-          this._rxParts = []
-          this.saveMap(msg.id, parts)
-        }
-      }
-    }
+    conn.onmessage = (event) => this.handleMessage(event)
     conn.onopen = () => {
       if (this.isIdle) {
         this._pStatus = 'Connected'
@@ -670,11 +435,304 @@ export default {
       }
     }
   },
+  handleMessage(event) {
+    let msg = null
+    try {
+      msg = (typeof event.data === 'string') ? JSON.parse(event.data) : event.data
+    } catch (e) {
+      this._pStatus = 'Bad JSON'
+      if (!this._isLandscape && this.status !== 'Bad JSON') this.status = 'Bad JSON'
+      return
+    }
+    if (!msg) return
+
+    if (msg.type === 'call') {
+      this.handleCall(msg)
+      return
+    }
+    if (msg.type === 'idle') {
+      this.handleIdle(msg)
+      return
+    }
+    if (msg.orientation === 'landscape' || msg.orientation === 'portrait') {
+      this.handleOrientation(msg.orientation)
+    }
+    if (msg.type === 'nav' || msg.type === 'vec') {
+      this.handleNav(msg)
+    } else if (msg.type === 'jb') {
+      this.handleChunkBegin(msg)
+    } else if (msg.type === 'jc') {
+      this.handleChunkPart(msg)
+    }
+  },
+  handleCall(msg) {
+    if (msg.state === 'ringing') {
+      this.clearCallTimer()
+      this.callCaller = (typeof msg.caller === 'string' && msg.caller.length > 0) ? msg.caller : 'Incoming Call'
+      this.callApp = (typeof msg.app === 'string' && msg.app.length > 0) ? msg.app : 'Phone'
+      this.showCall = true
+      if (this._appShown) this.setScreenKeepOn(true)
+      this.playVibration('double')
+      this.callTimer = setTimeout(() => {
+        this.dismissCall()
+      }, 25000)
+    } else if (msg.state === 'end') {
+      this.dismissCall()
+    }
+  },
+  handleIdle(msg) {
+    this.clearPeekTimer()
+    this._serverSleep = false
+    if (this.isSleeping) this.isSleeping = false
+    if (this._appShown) this.setScreenKeepOn(true)
+    if (!this.isIdle) this.isIdle = true
+    if (this.showPortrait) this.showPortrait = false
+    if (this.showLandscape) this.showLandscape = false
+    if (this.showProgress) this.showProgress = false
+    if (this.showActions) this.showActions = false
+    if (this.ttsMuted) this.ttsMuted = false
+    if (this.roundaboutExit !== 0) this.roundaboutExit = 0
+    if (this.landExitSrc !== '') this.landExitSrc = ''
+    this._pShowNextTurn = false
+    this._pNextArrowSrc = ''
+    this._pNextDistance = ''
+    if (this.showNextTurn) this.showNextTurn = false
+    if (this.nextArrowSrc !== '') this.nextArrowSrc = ''
+    if (this.nextDistance !== '') this.nextDistance = ''
+    if (this._offRoute) {
+      this._offRoute = false
+      this._pStatusColor = '#5eead4'
+      if (this.statusColor !== '#5eead4') this.statusColor = '#5eead4'
+    }
+    this._isOverspeed = false
+    this._progPct = 0
+    this._progMode = 'gradient'
+    this._lastProgKey = ''
+    this.landProgSegs = []
+    this.portProgSegs = []
+    this._lastNavStatus = 'Live'
+    this._pStreet = ''
+    this._pSpeedColor = '#ffffff'
+    this._pStatus = 'Standby'
+    if (this.street !== '') this.street = ''
+    if (this.speedColor !== '#ffffff') this.speedColor = '#ffffff'
+    this.speedUnitSrc = speedUnitSprite(this.unit, false)
+    this.speedSprites = toSprites(this.speed, 's', S_W, S_H)
+    if (this.showMapImage) this.showMapImage = false
+    const old = this.mapSrc
+    const prev = this._prevMapUri
+    this._prevMapUri = ''
+    this._mapWriting = false
+    this._mapWriteStartedAt = 0
+    this._mapWriteToken++
+    this._pendingMap = null
+    if (this.mapSrc !== '') this.mapSrc = ''
+    this.resetRx()
+    if (this.status !== 'Standby') this.status = 'Standby'
+    this.updateStatusBadge(msg)
+    if (old) {
+      try { file.delete({ uri: old }) } catch (e) {}
+    }
+    if (prev && prev !== old) {
+      try { file.delete({ uri: prev }) } catch (e) {}
+    }
+  },
+  handleOrientation(orientation) {
+    const land = (orientation === 'landscape')
+    if (this._isLandscape !== land) {
+      if (this.mapSrc !== '') this.mapSrc = ''
+      if (this.showMapImage) this.showMapImage = false
+    }
+    this._isLandscape = land
+    this._isPortrait = !land
+    if (!this.isIdle) {
+      if (this.showLandscape !== land) this.showLandscape = land
+      if (this.showPortrait !== !land) this.showPortrait = !land
+      if (!land) this.flushPortraitState()
+      this.syncProgressBars(true)
+    }
+  },
+  handleNav(msg) {
+    if (this.isIdle) this.isIdle = false
+    if (this.showLandscape !== this._isLandscape) this.showLandscape = this._isLandscape
+    if (this.showPortrait !== !this._isLandscape) {
+      this.showPortrait = !this._isLandscape
+      if (this.showPortrait) this.flushPortraitState()
+    }
+    // Sprite lists and image sources are only touched on change; each rewrite redraws them.
+    const nextOverspeed = (msg.overspeed !== undefined) ? (msg.overspeed === true) : this._isOverspeed
+    const speedChanged = (msg.speed !== undefined && String(msg.speed) !== this.speed)
+    const unitChanged = (typeof msg.unit === 'string' && msg.unit.length > 0 && msg.unit !== this.unit)
+    const overspeedChanged = (nextOverspeed !== this._isOverspeed)
+    if (speedChanged) this.speed = String(msg.speed)
+    if (unitChanged) this.unit = msg.unit
+    if (overspeedChanged) this._isOverspeed = nextOverspeed
+    if (speedChanged || overspeedChanged) {
+      this.speedSprites = toSprites(this.speed, this._isOverspeed ? 's_red' : 's', S_W, S_H)
+    }
+    if (unitChanged || overspeedChanged) {
+      this.speedUnitSrc = speedUnitSprite(this.unit, this._isOverspeed)
+    }
+    const nextSpeedColor = this._isOverspeed ? '#f87171' : '#ffffff'
+    this._pSpeedColor = nextSpeedColor
+    if (this.showPortrait && this.speedColor !== nextSpeedColor) {
+      this.speedColor = nextSpeedColor
+    }
+    if (msg.distance && msg.distance !== this.distance) {
+      this.distance = msg.distance
+      this.distSprites = toSprites(this.distance, 'd', D_W, D_H)
+    }
+    if (msg.street !== undefined) {
+      const nextStreet = (typeof msg.street === 'string' && msg.street !== 'Waiting for phone...') ? msg.street : ''
+      this._pStreet = nextStreet
+      if (this.showPortrait && nextStreet !== this.street) {
+        this.street = nextStreet
+      }
+    }
+    let arrowsOnlyChanged = false
+    if (msg.arrowsOnly !== undefined) {
+      const nextArrowsOnly = (msg.arrowsOnly === true)
+      if (nextArrowsOnly !== this.arrowsOnly) {
+        this.arrowsOnly = nextArrowsOnly
+        arrowsOnlyChanged = true
+        const nextShow = !nextArrowsOnly && this.mapSrc.length > 0
+        if (this.showMapImage !== nextShow) this.showMapImage = nextShow
+      }
+    }
+    if (msg.maneuver && ARROWS[msg.maneuver] && ARROWS[msg.maneuver] !== this._pArrowSrc) {
+      this._pArrowSrc = ARROWS[msg.maneuver]
+      if (this.showPortrait) this.arrowSrc = this._pArrowSrc
+      if (this.landArrowSrc !== LAND_ARROWS[msg.maneuver]) this.landArrowSrc = LAND_ARROWS[msg.maneuver]
+    }
+    if (msg.roundaboutExit !== undefined) {
+      const nextExit = (typeof msg.roundaboutExit === 'number' && isFinite(msg.roundaboutExit) && msg.roundaboutExit > 0) ? Math.floor(msg.roundaboutExit) : 0
+      if (this.roundaboutExit !== nextExit) {
+        this.roundaboutExit = nextExit
+        const nextExitSrc = resolveLandExitSprite(nextExit)
+        if (this.landExitSrc !== nextExitSrc) this.landExitSrc = nextExitSrc
+      }
+    }
+    if (msg.nextManeuver !== undefined || msg.nextDistance !== undefined) {
+      const nextArrow = (msg.nextManeuver !== undefined)
+        ? ((typeof msg.nextManeuver === 'string' && ARROWS[msg.nextManeuver]) ? ARROWS[msg.nextManeuver] : '')
+        : this._pNextArrowSrc
+      const nextDist = (msg.nextDistance !== undefined)
+        ? ((typeof msg.nextDistance === 'string') ? msg.nextDistance : '')
+        : this._pNextDistance
+      if (nextArrow) {
+        this._pNextArrowSrc = nextArrow
+        this._pNextDistance = nextDist
+        this._pShowNextTurn = true
+        if (this.showPortrait) {
+          if (this.nextArrowSrc !== nextArrow) this.nextArrowSrc = nextArrow
+          if (this.nextDistance !== nextDist) this.nextDistance = nextDist
+          if (!this.showNextTurn) this.showNextTurn = true
+        }
+      } else if (this._pShowNextTurn) {
+        this._pShowNextTurn = false
+        this._pNextArrowSrc = ''
+        this._pNextDistance = ''
+        if (this.showPortrait) {
+          if (this.showNextTurn) this.showNextTurn = false
+          if (this.nextArrowSrc !== '') this.nextArrowSrc = ''
+          if (this.nextDistance !== '') this.nextDistance = ''
+        }
+      }
+    }
+    if (typeof msg.ttsMuted === 'boolean' && this.ttsMuted !== msg.ttsMuted) {
+      this.ttsMuted = msg.ttsMuted
+    }
+    this.updateStatusBadge(msg)
+    if (msg.offRoute !== undefined) {
+      const nextOffRoute = (msg.offRoute === true)
+      if (this._offRoute !== nextOffRoute) {
+        this._offRoute = nextOffRoute
+        this._pStatusColor = nextOffRoute ? '#f87171' : '#5eead4'
+        if (this.showPortrait && this.statusColor !== this._pStatusColor) {
+          this.statusColor = this._pStatusColor
+        }
+      }
+    }
+    this._progMode = this._offRoute ? 'offroute' : (this._isOverspeed ? 'overspeed' : 'gradient')
+    if (msg.progress !== undefined) {
+      if (typeof msg.progress === 'number' && isFinite(msg.progress) && msg.progress >= 0) {
+        const pct = Math.min(100, Math.max(0, msg.progress))
+        this._progPct = Math.round(pct)
+        if (!this.showProgress) this.showProgress = true
+      } else {
+        this._progPct = 0
+        if (this.showProgress) this.showProgress = false
+      }
+    }
+    this.syncProgressBars(arrowsOnlyChanged)
+    if (msg.statusText !== undefined) {
+      const nextStatus = (typeof msg.statusText === 'string' && msg.statusText.length > 0) ? msg.statusText : 'Live'
+      this._lastNavStatus = nextStatus
+      if (this._pStatus !== nextStatus && !this._pStatus.startsWith('FE:') && !this._pStatus.startsWith('CE:')) {
+        this._pStatus = nextStatus
+        if (this.showPortrait && this.status !== nextStatus) this.status = nextStatus
+      }
+    }
+    // Dropping keepScreenOn with a pure-black overlay lets Vela turn off the AMOLED backlight.
+    if (msg.vibrate || msg.sleep === false) {
+      this.clearPeekTimer()
+      this._serverSleep = false
+      if (this.isSleeping) this.isSleeping = false
+      this.setScreenKeepOn(true)
+    } else if (msg.sleep === true) {
+      this._serverSleep = true
+      if (Date.now() >= this._peekUntil) {
+        if (!this.isSleeping) this.isSleeping = true
+        this.setScreenKeepOn(false)
+      }
+    }
+    if (msg.vibrate) {
+      this.playVibration(msg.vibrate)
+    }
+  },
+  resetRx() {
+    this._rxId = -1
+    this._rxTotal = 0
+    this._rxGot = 0
+    this._rxParts = []
+    this._rxStartedAt = 0
+  },
+  handleChunkBegin(msg) {
+    const total = (typeof msg.n === 'number' && isFinite(msg.n)) ? Math.floor(msg.n) : 0
+    if (total <= 0) {
+      this.resetRx()
+      return
+    }
+    this._rxId = msg.id
+    this._rxTotal = total
+    this._rxGot = 0
+    this._rxParts = []
+    this._rxStartedAt = Date.now()
+  },
+  handleChunkPart(msg) {
+    if (this._rxTotal <= 0 || msg.id !== this._rxId) return
+    if (Date.now() - this._rxStartedAt > RX_TIMEOUT_MS) {
+      this.resetRx()
+      return
+    }
+    const idx = msg.i
+    if (typeof idx !== 'number' || !isFinite(idx) || Math.floor(idx) !== idx || idx < 0 || idx >= this._rxTotal) {
+      return
+    }
+    if (this._rxParts[idx] === undefined) this._rxGot++
+    this._rxParts[idx] = (typeof msg.d === 'string') ? msg.d : ''
+    if (this._rxGot === this._rxTotal) {
+      const parts = this._rxParts
+      this._rxParts = []
+      this._rxTotal = 0
+      this._rxGot = 0
+      this._rxStartedAt = 0
+      this.saveMap(msg.id, parts)
+    }
+  },
   flushPortraitState() {
     if (this.street !== this._pStreet) this.street = this._pStreet
     if (this.speedColor !== this._pSpeedColor) this.speedColor = this._pSpeedColor
-    if (this.progressWidth !== this._pProgressWidth) this.progressWidth = this._pProgressWidth
-    if (this.progressColor !== this._pProgressColor) this.progressColor = this._pProgressColor
     if (this.arrowSrc !== this._pArrowSrc) this.arrowSrc = this._pArrowSrc
     if (this.nextArrowSrc !== this._pNextArrowSrc) this.nextArrowSrc = this._pNextArrowSrc
     if (this.nextDistance !== this._pNextDistance) this.nextDistance = this._pNextDistance
@@ -699,6 +757,11 @@ export default {
     this._mapWriteStartedAt = now
     const token = ++this._mapWriteToken
     const b64 = parts.join('')
+    if (b64.length === 0 || b64.length > MAX_MAP_B64_LEN) {
+      this._mapWriting = false
+      this._mapWriteStartedAt = 0
+      return
+    }
     const uri = 'internal://files/m_' + (now % 1000000) + '_' + id + '.jpg'
     const finishWrite = () => {
       if (token !== this._mapWriteToken) return
@@ -879,12 +942,16 @@ export default {
     if (!force && key === this._lastProgKey) return
     this._lastProgKey = key
     if (this.showLandscape) {
-      this.landProgSegs = buildProgressSegments(this._progPct, 298, this._progMode)
+      this.landProgSegs = buildProgressSegments(this._progPct, PROGRESS_TRACK_LAND, this._progMode)
     } else if (this.showPortrait) {
-      this.portProgSegs = buildProgressSegments(this._progPct, 140, this._progMode)
+      this.portProgSegs = buildProgressSegments(this._progPct, PROGRESS_TRACK_PORTRAIT, this._progMode)
     }
   },
   onDestroy() {
+    if (this.clockTimer) {
+      clearInterval(this.clockTimer)
+      this.clockTimer = null
+    }
     this.clearPeekTimer()
     this.clearCallTimer()
     this.setScreenKeepOn(false, true)

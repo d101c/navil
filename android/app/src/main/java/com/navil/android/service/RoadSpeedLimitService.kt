@@ -12,7 +12,7 @@ import kotlin.math.roundToInt
  * and guarded by a circuit breaker so it never slows navigation.
  */
 object RoadSpeedLimitService {
-    private const val OVERPASS_HOST = "overpass-api.de"
+    private val OVERPASS_HOSTS = listOf("overpass-api.de", "overpass.kumi.systems")
     private const val COOLDOWN_MS = 60_000L
     private const val SEARCH_RADIUS_M = 30
     private val breaker = HostCircuitBreaker(failureThreshold = 2, cooldownMs = COOLDOWN_MS)
@@ -46,23 +46,27 @@ object RoadSpeedLimitService {
         synchronized(cache) {
             cache[key]?.let { return it.takeIf { v -> v > 0 } }
         }
-        if (!allowNetwork || !breaker.allows(OVERPASS_HOST)) return null
+        if (!allowNetwork) return null
         val query = String.format(
             Locale.US,
             "[out:json][timeout:4];way(around:%d,%.5f,%.5f)[\"maxspeed\"];out tags 3;",
             SEARCH_RADIUS_M, coord.latitude, coord.longitude
         )
-        val url = "https://$OVERPASS_HOST/api/interpreter?data=" + URLEncoder.encode(query, "UTF-8")
-        return runCatching {
-            val body = HttpJsonClient.get(url, timeoutMs = 4_000)
-            breaker.recordSuccess(OVERPASS_HOST)
-            val limit = parseOverpassMaxspeed(body) ?: 0
-            synchronized(cache) { cache[key] = limit }
-            limit.takeIf { it > 0 }
-        }.getOrElse {
-            breaker.recordFailure(OVERPASS_HOST)
-            null
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        for (host in OVERPASS_HOSTS) {
+            if (!breaker.allows(host)) continue
+            val url = "https://$host/api/interpreter?data=$encoded"
+            val result = runCatching {
+                val body = HttpJsonClient.get(url, timeoutMs = 4_000)
+                breaker.recordSuccess(host)
+                val limit = parseOverpassMaxspeed(body) ?: 0
+                synchronized(cache) { cache[key] = limit }
+                limit.takeIf { it > 0 }
+            }
+            if (result.isSuccess) return result.getOrNull()
+            breaker.recordFailure(host)
         }
+        return null
     }
 
     fun clearCache() {

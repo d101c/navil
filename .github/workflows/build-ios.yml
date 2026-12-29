@@ -10,9 +10,24 @@ on:
         options:
           - macos-latest
           - macos-15-intel
+  pull_request:
+    paths:
+      - 'ios/**'
+      - 'iosShare/**'
+      - 'iosTests/**'
+      - 'project.yml'
+      - '.github/workflows/build-ios.yml'
   push:
+    branches:
+      - main
     tags:
       - 'v*'
+    paths:
+      - 'ios/**'
+      - 'iosShare/**'
+      - 'iosTests/**'
+      - 'project.yml'
+      - '.github/workflows/build-ios.yml'
 
 permissions:
   contents: write
@@ -24,6 +39,12 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Report Xcode version
+        run: xcodebuild -version
+
+      - name: Check bundled navil.rpk parity
+        run: cmp android/app/src/main/assets/navil.rpk ios/Resources/navil.rpk
 
       - name: Install XcodeGen
         run: brew install xcodegen

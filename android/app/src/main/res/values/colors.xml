@@ -15,5 +15,13 @@
     <color name="navil_on_danger">#FFFFFF</color>
     <color name="navil_danger_text">#B91C1C</color>
     <color name="navil_warning_text">#B45309</color>
+    <color name="navil_report_bg">#0B1220</color>
+    <color name="navil_report_sheet">#111827</color>
+    <color name="navil_report_text_muted">#94A3B8</color>
+    <color name="navil_report_text_secondary">#CBD5E1</color>
+    <color name="navil_report_text_bright">#E2E8F0</color>
+    <color name="navil_report_accent_ele">#FF7043</color>
+    <color name="navil_report_accent_spd">#00E5FF</color>
+    <color name="navil_report_accent_chip">#4DD0E1</color>
     <color name="ic_launcher_background">#18181B</color>
 </resources>

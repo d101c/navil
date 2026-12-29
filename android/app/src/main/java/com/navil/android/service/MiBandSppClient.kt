@@ -15,6 +15,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.security.SecureRandom
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipInputStream
 import org.json.JSONObject
 
@@ -40,16 +42,19 @@ class MiBandSppClient(context: Context) {
                 runCatching {
                     val decoded = MiWearProtocol.aes128Ctr(keys.decKey, payload.payload)
                     extractBandCommandAction(decoded)?.let { onBandCommand?.invoke(it) }
+                }.onFailure { err ->
+                    runCatching { android.util.Log.w("NavilSPP", "Failed to decode incoming band command: ${err.message}") }
                 }
             }
         }
     }
 
-    private var sessionKeys: MiWearProtocol.SessionKeys? = null
-    private val appFingerprints = mutableMapOf<String, ByteArray>()
-    private val appDisplayNames = mutableMapOf<String, String>()
+    @Volatile private var sessionKeys: MiWearProtocol.SessionKeys? = null
+    private val appFingerprints = ConcurrentHashMap<String, ByteArray>()
+    private val appDisplayNames = ConcurrentHashMap<String, String>()
     private val connectMutex = Mutex()
     private val streamMutex = Mutex()
+    private val installDepth = AtomicInteger(0)
 
     private val _authState = MutableStateFlow(false)
     val authState: StateFlow<Boolean> = _authState
@@ -79,8 +84,8 @@ class MiBandSppClient(context: Context) {
     val isAuthenticated: Boolean
         get() = sessionKeys != null && transport.isConnected
 
-    @Volatile var isInstallingRpk: Boolean = false
-        private set
+    val isInstallingRpk: Boolean
+        get() = installDepth.get() > 0
 
     data class AuthReport(
         val authenticated: Boolean,
@@ -257,7 +262,7 @@ class MiBandSppClient(context: Context) {
         onLog: (String) -> Unit
     ): AuthReport = withContext(Dispatchers.IO) {
         val keys = sessionKeys ?: return@withContext AuthReport(false, "SPP not authenticated.")
-        isInstallingRpk = true
+        installDepth.incrementAndGet()
         try {
             installer.install(
                 keys = keys,
@@ -271,7 +276,7 @@ class MiBandSppClient(context: Context) {
                 onLog = onLog
             )
         } finally {
-            isInstallingRpk = false
+            installDepth.decrementAndGet()
         }
     }
 
@@ -297,14 +302,14 @@ class MiBandSppClient(context: Context) {
         withContext(Dispatchers.IO) {
             val face = runCatching { assets.open(BandConstants.WATCHFACE_ASSET).use { it.readBytes() } }.getOrNull()
             if (face == null || face.isEmpty()) return@withContext AuthReport(false, "Bundled watchface not found.")
-            isInstallingRpk = true
+            installDepth.incrementAndGet()
             try {
                 val conn = ensureConnected(prefs, forceFresh = true, onLog = onLog)
                 val keys = sessionKeys
                 if (!conn.authenticated || keys == null) return@withContext conn
                 installer.installWatchface(keys, BandConstants.WATCHFACE_ID, face, onLog)
             } finally {
-                isInstallingRpk = false
+                installDepth.decrementAndGet()
             }
         }
 
@@ -319,13 +324,13 @@ class MiBandSppClient(context: Context) {
         maxAttempts: Int = 2,
         onLog: (String) -> Unit
     ): AuthReport = withContext(Dispatchers.IO) {
-        isInstallingRpk = true
+        installDepth.incrementAndGet()
         try {
             var lastReport = AuthReport(false, "RPK install failed.")
             for (attempt in 1..maxAttempts.coerceAtLeast(1)) {
                 if (attempt > 1) {
                     onLog("RPK: retrying ($attempt/$maxAttempts)...")
-                    Thread.sleep(900)
+                    delay(900)
                 }
                 val conn = ensureConnected(prefs, forceFresh = true, onLog = onLog)
                 if (!conn.authenticated) {
@@ -352,7 +357,7 @@ class MiBandSppClient(context: Context) {
             }
             lastReport
         } finally {
-            isInstallingRpk = false
+            installDepth.decrementAndGet()
         }
     }
 
@@ -374,7 +379,7 @@ class MiBandSppClient(context: Context) {
         onLog: (String) -> Unit
     ): AuthReport = withContext(Dispatchers.IO) {
         close()
-        Thread.sleep(250)
+        delay(250)
         val bt = adapter ?: return@withContext AuthReport(false, "Bluetooth adapter not available.")
         if (!bt.isEnabled) return@withContext AuthReport(false, "Bluetooth is off.")
 
@@ -445,6 +450,16 @@ class MiBandSppClient(context: Context) {
 
             val confirmResp = transport.readNextDataFrame(timeoutMs = 10_000, onLog = onLog)
                 ?: return@withContext AuthReport(false, "No Auth Confirm reply.")
+            if (confirmResp.opcode == MiWearProtocol.OP_PLAIN) {
+                val confirmCmd = MiWearProtocol.parsePb(confirmResp.payload)
+                val confirmType = confirmCmd.firstVarint(1)?.toInt()
+                if (confirmType != null && confirmType != 1) {
+                    return@withContext AuthReport(
+                        false,
+                        "Unexpected Auth Confirm reply (type=$confirmType)."
+                    )
+                }
+            }
 
             sessionKeys = keys
             transport.autoAckEnabled = true
@@ -483,25 +498,17 @@ class MiBandSppClient(context: Context) {
     ): String {
         val keys = sessionKeys ?: return "$label=no-keys"
         transport.sendEncrypted(keys, MiWearProtocol.buildCommand(type = type, subtype = subtype))
-        val deadline = System.currentTimeMillis() + 3_500
-        while (System.currentTimeMillis() < deadline) {
-            val remaining = (deadline - System.currentTimeMillis()).coerceAtLeast(100)
-            val resp = transport.readNextDataFrame(remaining, onLog) ?: break
-            val decoded = if (resp.opcode == MiWearProtocol.OP_ENCRYPTED) {
-                MiWearProtocol.aes128Ctr(keys.decKey, resp.payload)
-            } else {
-                resp.payload
-            }
-            val cmd = MiWearProtocol.parsePb(decoded)
+        return transport.awaitCommand(keys, timeoutMs = 3_500, onLog = onLog) { cmd, decoded ->
             val respType = cmd.firstVarint(1)?.toInt() ?: -1
             val respSub = cmd.firstVarint(2)?.toInt() ?: -1
             if (respType == type && respSub == subtype) {
                 val summary = formatDecodedProbe(type, subtype, cmd, decoded)
                 onLog("SPP $label ($respType/$respSub, ${decoded.size}B): $summary")
-                return summary
+                summary
+            } else {
+                null
             }
-        }
-        return "$label=timeout"
+        } ?: "$label=timeout"
     }
 
     private fun formatDecodedProbe(

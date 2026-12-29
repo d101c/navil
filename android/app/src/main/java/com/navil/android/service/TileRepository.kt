@@ -232,6 +232,10 @@ object TileRepository {
             banBreaker.recordFailure(TILE_HOST)
             return null
         }
+        if (response.statusCode >= 500) {
+            ioBreaker.recordFailure(TILE_HOST)
+            return null
+        }
         val bytes = response.bytes
         if (response.statusCode != 200 || bytes == null || !isValidImageBytes(bytes)) return null
         ioBreaker.recordSuccess(TILE_HOST)
@@ -250,6 +254,8 @@ object TileRepository {
                 target.writeBytes(bytes)
                 tmp.delete()
             }
+        }.onFailure { err ->
+            runCatching { android.util.Log.w("TileRepository", "Failed to persist tile ${target.name}: ${err.message}") }
         }
     }
 

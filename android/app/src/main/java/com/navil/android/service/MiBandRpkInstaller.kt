@@ -42,13 +42,13 @@ internal class MiBandRpkInstaller(
             stage = "install_req"
             val (blob, md5) = MiWearProtocol.buildMassBlob(rpkBytes, dataType = 64)
             transport.sendEncrypted(keys, MiWearProtocol.buildRpkInstallRequest(packageId, rpkBytes.size))
-            onLog("RPK: menunggu persetujuan rpkInstallStart...")
+            onLog("RPK: waiting for rpkInstallStart approval...")
 
             stage = "wait_start"
             val approved = waitForRpkApproval(keys, timeoutMs = 10_000, onLog = onLog)
-                ?: return MiBandSppClient.AuthReport(false, "Timeout menunggu rpkInstallStart.")
+                ?: return MiBandSppClient.AuthReport(false, "Timeout waiting for rpkInstallStart.")
             if (approved != 0) {
-                return MiBandSppClient.AuthReport(false, "Band menolak install RPK (cmd=$approved).")
+                return MiBandSppClient.AuthReport(false, "Band rejected RPK install (cmd=$approved).")
             }
 
             stage = "upload_req"
@@ -57,7 +57,7 @@ internal class MiBandRpkInstaller(
 
             stage = "wait_ack"
             if (!waitForDataUploadAck(keys, timeoutMs = 8_000, onLog = onLog)) {
-                return MiBandSppClient.AuthReport(false, "Timeout menunggu DataUploadAck.")
+                return MiBandSppClient.AuthReport(false, "Timeout waiting for DataUploadAck.")
             }
 
             val total = upload(blob, "RPK", onLog) { stage = it }
@@ -165,18 +165,12 @@ internal class MiBandRpkInstaller(
         timeoutMs: Long,
         onLog: (String) -> Unit,
         pick: (MiWearProtocol.PbMessage) -> T?
-    ): T? {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        while (System.currentTimeMillis() < deadline) {
-            val remaining = (deadline - System.currentTimeMillis()).coerceAtLeast(100)
-            val resp = transport.readNextDataFrame(remaining, onLog) ?: return null
-            val cmd = MiWearProtocol.parsePb(decryptIfNeeded(keys, resp))
-            if (cmd.firstVarint(1)?.toInt() == 4) {
-                val value = cmd.firstBytes(6)?.let { pick(MiWearProtocol.parsePb(it)) }
-                if (value != null) return value
-            }
+    ): T? = transport.awaitCommand(keys, timeoutMs, onLog) { cmd, _ ->
+        if (cmd.firstVarint(1)?.toInt() == 4) {
+            cmd.firstBytes(6)?.let { pick(MiWearProtocol.parsePb(it)) }
+        } else {
+            null
         }
-        return null
     }
 
     fun uninstall(
@@ -202,48 +196,21 @@ internal class MiBandRpkInstaller(
         keys: MiWearProtocol.SessionKeys,
         timeoutMs: Long,
         onLog: (String) -> Unit
-    ): Int? {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        while (System.currentTimeMillis() < deadline) {
-            val remaining = (deadline - System.currentTimeMillis()).coerceAtLeast(100)
-            val resp = transport.readNextDataFrame(remaining, onLog) ?: return null
-            val decoded = decryptIfNeeded(keys, resp)
-            val cmd = MiWearProtocol.parsePb(decoded)
-            if (cmd.firstVarint(1)?.toInt() == 20) {
-                val rpkMsg = cmd.firstBytes(22)?.let { MiWearProtocol.parsePb(it) }
-                val startMsg = rpkMsg?.firstBytes(3)?.let { MiWearProtocol.parsePb(it) }
-                val cmdVal = startMsg?.firstVarint(1)?.toInt()
-                if (cmdVal != null) return cmdVal
-            }
+    ): Int? = transport.awaitCommand(keys, timeoutMs, onLog) { cmd, _ ->
+        if (cmd.firstVarint(1)?.toInt() == 20) {
+            val rpkMsg = cmd.firstBytes(22)?.let { MiWearProtocol.parsePb(it) }
+            val startMsg = rpkMsg?.firstBytes(3)?.let { MiWearProtocol.parsePb(it) }
+            startMsg?.firstVarint(1)?.toInt()
+        } else {
+            null
         }
-        return null
     }
 
     private fun waitForDataUploadAck(
         keys: MiWearProtocol.SessionKeys,
         timeoutMs: Long,
         onLog: (String) -> Unit
-    ): Boolean {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        while (System.currentTimeMillis() < deadline) {
-            val remaining = (deadline - System.currentTimeMillis()).coerceAtLeast(100)
-            val resp = transport.readNextDataFrame(remaining, onLog) ?: return false
-            val decoded = decryptIfNeeded(keys, resp)
-            if (MiWearProtocol.parsePb(decoded).firstVarint(1)?.toInt() == 22) {
-                return true
-            }
-        }
-        return false
-    }
-
-    private fun decryptIfNeeded(
-        keys: MiWearProtocol.SessionKeys,
-        resp: MiWearProtocol.DataPayload
-    ): ByteArray {
-        return if (resp.opcode == MiWearProtocol.OP_ENCRYPTED) {
-            MiWearProtocol.aes128Ctr(keys.decKey, resp.payload)
-        } else {
-            resp.payload
-        }
-    }
+    ): Boolean = transport.awaitCommand(keys, timeoutMs, onLog) { cmd, _ ->
+        if (cmd.firstVarint(1)?.toInt() == 22) true else null
+    } ?: false
 }

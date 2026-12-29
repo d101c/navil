@@ -2,16 +2,14 @@
 package com.navil.android.data
 
 import android.location.Location
+import com.navil.android.util.GeoMath
+import com.navil.android.util.GpxXmlWriter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import kotlin.math.abs
-import kotlin.math.asin
-import kotlin.math.cos
 import kotlin.math.roundToInt
-import kotlin.math.sin
-import kotlin.math.sqrt
 
 data class RecordedTrackPoint(
     val lat: Double,
@@ -40,7 +38,6 @@ object TripRecorder {
     private const val MAX_GRADIENT_PCT = 45.0
     private const val MIN_MOVING_SPEED_KMH = 1.5f
     private const val MAX_TICK_GAP_MS = 15_000L
-    private const val EARTH_RADIUS_M = 6_371_000.0
 
     private val lock = Any()
     private val points = mutableListOf<RecordedTrackPoint>()
@@ -231,19 +228,18 @@ object TripRecorder {
         val isoFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
             timeZone = TimeZone.getTimeZone("UTC")
         }
-        val safeTitle = escapeXml(title.ifBlank { "Trip Recording" })
+        val safeTitle = GpxXmlWriter.escapeXml(title.ifBlank { "Trip Recording" })
         val sb = StringBuilder(snapshot.size * 96 + 512)
-        sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
-        sb.append("<gpx version=\"1.1\" creator=\"Navil Android\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n")
-        sb.append("  <metadata><name>").append(safeTitle).append("</name></metadata>\n")
+        GpxXmlWriter.appendHeader(sb, safeTitle, creator = "Navil Android")
         sb.append("  <trk>\n    <name>").append(safeTitle).append("</name>\n    <trkseg>\n")
         for (p in snapshot) {
-            sb.append(String.format(Locale.US, "      <trkpt lat=\"%.6f\" lon=\"%.6f\">", p.lat, p.lon))
-            if (p.eleM.isFinite()) {
-                sb.append(String.format(Locale.US, "<ele>%.1f</ele>", p.eleM))
-            }
-            sb.append("<time>").append(isoFmt.format(Date(p.timestampMs))).append("</time>")
-            sb.append("</trkpt>\n")
+            GpxXmlWriter.appendTrackPoint(
+                sb = sb,
+                lat = p.lat,
+                lon = p.lon,
+                eleM = p.eleM,
+                timeIso = isoFmt.format(Date(p.timestampMs))
+            )
         }
         sb.append("    </trkseg>\n  </trk>\n</gpx>\n")
         return sb.toString()
@@ -260,20 +256,6 @@ object TripRecorder {
         )
     }
 
-    private fun escapeXml(value: String): String = value
-        .replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace("\"", "&quot;")
-        .replace("'", "&apos;")
-
-    internal fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
-        val dLat = Math.toRadians(lat2 - lat1)
-        val dLon = Math.toRadians(lon2 - lon1)
-        val rLat1 = Math.toRadians(lat1)
-        val rLat2 = Math.toRadians(lat2)
-        val h = sin(dLat / 2) * sin(dLat / 2) +
-            cos(rLat1) * cos(rLat2) * sin(dLon / 2) * sin(dLon / 2)
-        return 2.0 * EARTH_RADIUS_M * asin(sqrt(h.coerceIn(0.0, 1.0)))
-    }
+    internal fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double =
+        GeoMath.haversineMeters(lat1, lon1, lat2, lon2)
 }

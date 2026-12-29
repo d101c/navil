@@ -54,9 +54,33 @@ final class MiWearProtocolTests: XCTestCase {
     func testAes128CtrIsSymmetric() {
         let key = data(hex: "00112233445566778899aabbccddeeff")
         let plaintext = Data("Navil turn right 150m".utf8)
-        let cipher = MiWearProtocol.aes128Ctr(key: key, data: plaintext)
+        guard let cipher = MiWearProtocol.aes128Ctr(key: key, data: plaintext) else {
+            return XCTFail("Expected AES-128-CTR encryption to succeed")
+        }
         XCTAssertNotEqual(cipher, plaintext)
         XCTAssertEqual(MiWearProtocol.aes128Ctr(key: key, data: cipher), plaintext)
+    }
+
+    func testAes128CtrInvalidKeyFailsClosed() {
+        let shortKey = Data([0x01, 0x02, 0x03])
+        let plaintext = Data("Navil secret".utf8)
+        XCTAssertNil(MiWearProtocol.aes128Ctr(key: shortKey, data: plaintext))
+    }
+
+    func testDecodePolyline6ValidAndTruncated() {
+        // Two valid points encoded with precision 1e6.
+        let valid = ValhallaRouter.decodePolyline6("_p~iF~ps|U_ulLnnqC")
+        XCTAssertEqual(valid.count, 2)
+        // Truncated varint with continuation bit set must not crash.
+        let truncated = ValhallaRouter.decodePolyline6("~~~")
+        XCTAssertTrue(truncated.isEmpty)
+        // Single delta (missing longitude) must stop safely.
+        let oddDelta = ValhallaRouter.decodePolyline6("?")
+        XCTAssertTrue(oddDelta.isEmpty)
+    }
+
+    func testHttpUserAgentMatchesBundledVersion() {
+        XCTAssertTrue(NavilConstants.httpUserAgent.contains(NavilConstants.bundledRpkVersionName))
     }
 
     func testAuthKeyDerivationAndHmacVerify() {

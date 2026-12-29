@@ -347,22 +347,26 @@ enum ValhallaRouter {
         var lon = 0
         var points: [CLLocationCoordinate2D] = []
 
-        func nextDelta() -> Int {
+        func nextDelta() -> Int? {
             var result = 0
             var shift = 0
-            var chunk = 0
-            repeat {
-                chunk = Int(bytes[index]) - 63
+            while index < bytes.count {
+                let chunk = Int(bytes[index]) - 63
                 index += 1
                 result |= (chunk & 0x1f) << shift
                 shift += 5
-            } while chunk >= 0x20 && index < bytes.count
-            return result & 1 != 0 ? ~(result >> 1) : result >> 1
+                if chunk < 0x20 {
+                    return result & 1 != 0 ? ~(result >> 1) : result >> 1
+                }
+                if shift >= 64 { return nil }
+            }
+            return nil
         }
 
         while index < bytes.count {
-            lat += nextDelta()
-            lon += nextDelta()
+            guard let dLat = nextDelta(), let dLon = nextDelta() else { break }
+            lat += dLat
+            lon += dLon
             points.append(CLLocationCoordinate2D(latitude: Double(lat) / 1e6, longitude: Double(lon) / 1e6))
         }
         return points

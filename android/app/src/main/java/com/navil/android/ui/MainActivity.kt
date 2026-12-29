@@ -80,7 +80,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleShare(intent: Intent) {
         if (intent.action != Intent.ACTION_SEND) return
-        val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
+        val rawText = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
+        val text = rawText.trim().take(MAX_SHARED_TEXT_LENGTH)
+        if (text.isEmpty() || text.none { !it.isISOControl() && !it.isWhitespace() }) return
         // Navil routes a shared place itself, which the Google Maps bridge would hide.
         if (app.preferences.googleMapsBridge) {
             app.preferences.googleMapsBridge = false
@@ -169,5 +171,6 @@ class MainActivity : AppCompatActivity() {
 
     private companion object {
         const val KEY_ACTIVE_TAB = "active_tab_id"
+        const val MAX_SHARED_TEXT_LENGTH = 512
     }
 }

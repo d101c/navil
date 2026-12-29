@@ -9,9 +9,9 @@ import java.util.concurrent.atomic.AtomicInteger
  * Streams maneuver vectors, and chunked JPEG frames to [com.navil.android.BandConstants.BAND_PACKAGE].
  */
 internal class MiBandNavStreamer(private val transport: MiBandSppTransport) {
-    private var frameCounter: Int = 1
+    private val frameCounter = AtomicInteger(1)
     private val frameGeneration = AtomicInteger(0)
-    private var lastFrameBytes: ByteArray? = null
+    @Volatile private var lastFrameBytes: ByteArray? = null
     private var lastVector = ""
     private var lastVectorMs = 0L
     private var lastAppConnectedMs = 0L
@@ -122,7 +122,7 @@ internal class MiBandNavStreamer(private val transport: MiBandSppTransport) {
             // Keep chunks 480B (safe under Mi Band 9 MTU) the band only buffers them, so pacing is short.
             val chunkSize = 480
             val total = (b64.length + chunkSize - 1) / chunkSize
-            val id = frameCounter++
+            val id = frameCounter.getAndIncrement()
 
             fun sendJson(obj: JSONObject) {
                 val payload = obj.toString().toByteArray(Charsets.UTF_8)

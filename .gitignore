@@ -26,4 +26,5 @@ android/app/build/
 # Secrets / local Mi Fitness dumps
 *.key
 mi_fitness_dump/
-tools/
+tools/.venv/
+tools/token_extractor.py

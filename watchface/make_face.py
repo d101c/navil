@@ -4,13 +4,26 @@
 Build:  python3 make_face.py
 Pack:   python3 <miband9-face-packer>/pack_face.py build navil-json.face --id 920260001
 """
+import argparse
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from PIL import Image, ImageDraw, ImageFont
 
 W, H = 192, 490
 OUT = Path(__file__).parent / 'build'
-FONT = '/usr/share/fonts/TTF/Hack-{}.ttf'
+FONT_CANDIDATES = {
+    'Bold': [
+        '/usr/share/fonts/TTF/Hack-Bold.ttf',
+        '/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf',
+        '/usr/share/fonts/liberation/LiberationMono-Bold.ttf',
+    ],
+    'Regular': [
+        '/usr/share/fonts/TTF/Hack-Regular.ttf',
+        '/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf',
+        '/usr/share/fonts/liberation/LiberationMono-Regular.ttf',
+    ],
+}
+FONT_OVERRIDE = None
 BLUE, WHITE, GREEN, CYAN = '#38bdf8', '#f4f4f5', '#4ade80', '#22d3ee'
 ORANGE, GREY, RED = '#fb923c', '#a1a1aa', '#f87171'
 
@@ -20,10 +33,25 @@ HEART, STEPS, CALORIE, STAND, BATTERY = '0822', '0821', '0823', '0824', '0841'
 
 DAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT']
 MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MEI', 'JUN', 'JUL', 'AGU', 'SEP', 'OKT', 'NOV', 'DES']
+DIGIT_CHARS = '0123456789-'
 
 
 def font(size, style='Bold'):
-    return ImageFont.truetype(FONT.format(style), size)
+    if FONT_OVERRIDE:
+        return ImageFont.truetype(FONT_OVERRIDE.format(style), size)
+    for path in FONT_CANDIDATES[style]:
+        if Path(path).is_file():
+            return ImageFont.truetype(path, size)
+    raise FileNotFoundError(f'No suitable {style} monospace font found in: {FONT_CANDIDATES[style]}')
+
+
+def init_project(title='Navil JSON'):
+    root = ET.Element('FaceProject', DeviceType='366', Id='920260001')
+    screen = ET.SubElement(root, 'Screen', Title=title, Bitmap='preview.png')
+    common = dict(Alpha='255', Visible_Src='0')
+    ET.SubElement(screen, 'Widget', Shape='30', Name='background', Bitmap='background.png',
+                  X='0', Y='0', Width=str(W), Height=str(H), **common)
+    return root, screen, common
 
 
 def glyph(text, size, color, width, height):
@@ -86,15 +114,11 @@ def main():
     text(10, 428, [('}', WHITE)], 18)
     bg.save(images / 'background.png')
 
-    root = ET.Element('FaceProject', DeviceType='366', Id='920260001')
-    screen = ET.SubElement(root, 'Screen', Title='Navil JSON', Bitmap='preview.png')
-    common = dict(Alpha='255', Visible_Src='0')
-    ET.SubElement(screen, 'Widget', Shape='30', Name='background', Bitmap='background.png',
-                  X='0', Y='0', Width=str(W), Height=str(H), **common)
+    root, screen, common = init_project()
     preview = bg.copy()
 
     def digit_set(prefix, size, color, width, height):
-        frames = [glyph(c, size, color, width, height) for c in '0123456789-']
+        frames = [glyph(c, size, color, width, height) for c in DIGIT_CHARS]
         names = [f'{prefix}_{i}.png' for i in range(len(frames))]
         for name, frame in zip(names, frames):
             frame.save(images / name)
@@ -113,7 +137,8 @@ def main():
                       Blanking='0' if zeros else '1', Spacing='0', **common)
         start = x + (digits - len(demo)) * width if align == 2 else x
         for i, c in enumerate(demo):
-            preview.alpha_composite(frames[int(c)], (start + i * width, y))
+            idx = DIGIT_CHARS.index(c)
+            preview.alpha_composite(frames[idx], (start + i * width, y))
 
     number('hour', HOUR, large, 10, 45, 2, '08')
     number('minute', MINUTE, large, 106, 45, 2, '53')
@@ -147,11 +172,7 @@ def aod():
     bg = Image.new('RGBA', (W, H), 'black')
     bg.save(images / 'background.png')
 
-    root = ET.Element('FaceProject', DeviceType='366', Id='920260001')
-    screen = ET.SubElement(root, 'Screen', Title='Navil JSON', Bitmap='preview.png')
-    common = dict(Alpha='255', Visible_Src='0')
-    ET.SubElement(screen, 'Widget', Shape='30', Name='background', Bitmap='background.png',
-                  X='0', Y='0', Width=str(W), Height=str(H), **common)
+    root, screen, common = init_project()
     preview = bg.copy()
 
     def wandering(name, source, labels, y, height, size, color, text_width, text_height, demo):
@@ -182,5 +203,9 @@ def aod():
 
 
 if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description='Generate Mi Band 9 JSON watchface project.')
+    parser.add_argument('--font', help='Font path template with {} placeholder for Bold/Regular.')
+    args = parser.parse_args()
+    FONT_OVERRIDE = args.font
     main()
     aod()

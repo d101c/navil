@@ -3,13 +3,9 @@ package com.navil.android.service
 import com.navil.android.BandConstants
 import com.navil.android.model.GeoCoord
 import com.navil.android.model.RouteData
-import kotlin.math.PI
+import com.navil.android.util.GeoMath
 import kotlin.math.abs
-import kotlin.math.atan2
-import kotlin.math.cos
-import kotlin.math.hypot
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 /**
  * Short buzz once at <= 50 m, then a long buzz on every stream tick at <= 30 m until the turn is
@@ -250,29 +246,10 @@ object RouteProgressProjector {
             planarMetersBetween(polyline[i], polyline[i + 1])
         }
         val polyTotal = segLengths.sum()
-        val cosLat = cos(Math.toRadians(point.latitude))
-        var bestIdx = 0
-        var bestT = 0.0
-        var minDist = Double.POSITIVE_INFINITY
-
-        for (i in 0 until polyline.lastIndex) {
-            val a = polyline[i]
-            val b = polyline[i + 1]
-            val ax = Math.toRadians(a.longitude - point.longitude) * cosLat * EARTH_RADIUS_M
-            val ay = Math.toRadians(a.latitude - point.latitude) * EARTH_RADIUS_M
-            val bx = Math.toRadians(b.longitude - point.longitude) * cosLat * EARTH_RADIUS_M
-            val by = Math.toRadians(b.latitude - point.latitude) * EARTH_RADIUS_M
-            val vx = bx - ax
-            val vy = by - ay
-            val lenSq = vx * vx + vy * vy
-            val t = if (lenSq > 1e-6) (-(ax * vx + ay * vy) / lenSq).coerceIn(0.0, 1.0) else 0.0
-            val dist = hypot(ax + t * vx, ay + t * vy)
-            if (dist < minDist) {
-                minDist = dist
-                bestIdx = i
-                bestT = t
-            }
-        }
+        val proj = GeoMath.closestSegment(point, polyline)
+            ?: return RouteProgressSnapshot(route.totalDistanceMeters, route.totalDurationSeconds, null)
+        val bestIdx = proj.segmentIndex
+        val bestT = proj.t
 
         var remaining = (1.0 - bestT) * segLengths[bestIdx]
         for (k in (bestIdx + 1) until polyline.lastIndex) {
@@ -296,20 +273,8 @@ object RouteProgressProjector {
     }
 }
 
-private const val EARTH_RADIUS_M = 6_371_000.0
+internal fun planarMetersBetween(a: GeoCoord, b: GeoCoord): Double =
+    GeoMath.planarMetersBetween(a, b)
 
-internal fun planarMetersBetween(a: GeoCoord, b: GeoCoord): Double {
-    val radPerDeg = PI / 180.0
-    val x = (b.longitude - a.longitude) * radPerDeg * cos((a.latitude + b.latitude) / 2.0 * radPerDeg)
-    val y = (b.latitude - a.latitude) * radPerDeg
-    return hypot(x, y) * EARTH_RADIUS_M
-}
-
-internal fun geoBearingDegrees(from: GeoCoord, to: GeoCoord): Float {
-    val lat1 = Math.toRadians(from.latitude)
-    val lat2 = Math.toRadians(to.latitude)
-    val dLon = Math.toRadians(to.longitude - from.longitude)
-    val y = sin(dLon) * cos(lat2)
-    val x = cos(lat1) * sin(lat2) - sin(lat1) * cos(lat2) * cos(dLon)
-    return ((Math.toDegrees(atan2(y, x)) + 360.0) % 360.0).toFloat()
-}
+internal fun geoBearingDegrees(from: GeoCoord, to: GeoCoord): Float =
+    GeoMath.bearingDegrees(from, to).toFloat()

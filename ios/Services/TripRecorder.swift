@@ -36,7 +36,6 @@ final class TripRecorder {
     static let maxGradientPct = 45.0
     static let minMovingSpeedKmh: Float = 1.5
     static let maxTickGapMs: Int64 = 15_000
-    private static let earthRadiusM = 6_371_000.0
 
     private let lock = NSLock()
     private var points: [RecordedTrackPoint] = []
@@ -287,13 +286,6 @@ final class TripRecorder {
     }
 
     static func haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double) -> Double {
-        let dLat = (lat2 - lat1) * .pi / 180.0
-        let dLon = (lon2 - lon1) * .pi / 180.0
-        let rLat1 = lat1 * .pi / 180.0
-        let rLat2 = lat2 * .pi / 180.0
-        let sinLat = sin(dLat / 2.0)
-        let sinLon = sin(dLon / 2.0)
-        let h = sinLat * sinLat + cos(rLat1) * cos(rLat2) * sinLon * sinLon
-        return 2.0 * earthRadiusM * asin(sqrt(min(max(h, 0.0), 1.0)))
+        GeoMath.haversineMeters(lat1: lat1, lon1: lon1, lat2: lat2, lon2: lon2)
     }
 }

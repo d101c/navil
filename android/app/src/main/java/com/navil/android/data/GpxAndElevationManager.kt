@@ -6,24 +6,19 @@ import com.navil.android.model.RouteData
 import com.navil.android.model.TravelMode
 import com.navil.android.model.TurnManeuver
 import com.navil.android.service.OffRouteDetector
+import com.navil.android.util.GeoMath
+import com.navil.android.util.GpxXmlWriter
 import org.json.JSONArray
 import org.json.JSONObject
 import org.xml.sax.Attributes
 import org.xml.sax.helpers.DefaultHandler
 import java.io.InputStream
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.Locale
 import javax.xml.parsers.SAXParserFactory
-import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.atan2
-import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
-import kotlin.math.sin
-import kotlin.math.sqrt
 
 const val GPX_OFF_ROUTE_THRESHOLD_M = 55.0
 
@@ -125,9 +120,7 @@ data class GpxTrack(
  * Adapted from amazfit-balance2-nav GpxAndElevationManager (MIT License).
  */
 object GpxAndElevationManager {
-    private const val USER_AGENT = "Navil/1.0 (GPX Elevation)"
     private const val PROFILE_BINS = 20
-    private const val EARTH_RADIUS_M = 6_371_000.0
     private const val MAX_DOWNSAMPLE_TARGET = 1200
     private const val WAYPOINT_SNAP_MAX_M = 350.0
     private const val ELE_HYSTERESIS_M = 1.5
@@ -288,11 +281,9 @@ object GpxAndElevationManager {
      * Exports a [GpxTrack] (with waypoints and elevations) as a GPX 1.1 XML string.
      */
     fun exportRouteToGpx(track: GpxTrack, title: String = track.name): String {
-        val safeTitle = escapeXml(title.ifBlank { "Navil Route" })
+        val safeTitle = GpxXmlWriter.escapeXml(title.ifBlank { "Navil Route" })
         val sb = StringBuilder(track.geometry.size * 64 + 512)
-        sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
-        sb.append("<gpx version=\"1.1\" creator=\"Navil\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n")
-        sb.append("  <metadata><name>").append(safeTitle).append("</name></metadata>\n")
+        GpxXmlWriter.appendHeader(sb, safeTitle, creator = "Navil")
 
         for (wp in track.waypoints) {
             sb.append(
@@ -306,25 +297,15 @@ object GpxAndElevationManager {
             if (!wp.elevationM.isNaN()) {
                 sb.append(String.format(Locale.US, "<ele>%.1f</ele>", wp.elevationM))
             }
-            sb.append("<name>").append(escapeXml(wp.name)).append("</name></wpt>\n")
+            sb.append("<name>").append(GpxXmlWriter.escapeXml(wp.name)).append("</name></wpt>\n")
         }
 
         sb.append("  <trk>\n    <name>").append(safeTitle).append("</name>\n    <trkseg>\n")
         val hasEle = track.elevations.size == track.geometry.size
         for (i in track.geometry.indices) {
             val pt = track.geometry[i]
-            sb.append(
-                String.format(
-                    Locale.US,
-                    "      <trkpt lat=\"%.6f\" lon=\"%.6f\">",
-                    pt.latitude,
-                    pt.longitude
-                )
-            )
-            if (hasEle && !track.elevations[i].isNaN()) {
-                sb.append(String.format(Locale.US, "<ele>%.1f</ele>", track.elevations[i]))
-            }
-            sb.append("</trkpt>\n")
+            val ele = if (hasEle) track.elevations[i] else Double.NaN
+            GpxXmlWriter.appendTrackPoint(sb, pt.latitude, pt.longitude, eleM = ele)
         }
         sb.append("    </trkseg>\n  </trk>\n</gpx>\n")
         return sb.toString()
@@ -376,29 +357,17 @@ object GpxAndElevationManager {
         val lons = sampleIndices.joinToString(",") { String.format(Locale.US, "%.5f", geom[it].longitude) }
         val urlStr = "$endpointBaseUrl?latitude=$lats&longitude=$lons"
 
-        var conn: HttpURLConnection? = null
         val sampledEles = DoubleArray(sampleCount) { Double.NaN }
         try {
-            conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                setRequestProperty("User-Agent", USER_AGENT)
-                setRequestProperty("Accept", "application/json")
-                connectTimeout = 5000
-                readTimeout = 6000
-            }
-            if (conn.responseCode in 200..299) {
-                val text = conn.inputStream.bufferedReader().use { it.readText() }
-                val arr = JSONObject(text).optJSONArray("elevation")
-                if (arr != null && arr.length() == sampleCount) {
-                    for (i in 0 until sampleCount) {
-                        sampledEles[i] = arr.optDouble(i, Double.NaN)
-                    }
+            val text = HttpJsonClient.get(urlStr, timeoutMs = 6_000)
+            val arr = JSONObject(text).optJSONArray("elevation")
+            if (arr != null && arr.length() == sampleCount) {
+                for (i in 0 until sampleCount) {
+                    sampledEles[i] = arr.optDouble(i, Double.NaN)
                 }
             }
         } catch (_: Exception) {
             return track
-        } finally {
-            conn?.disconnect()
         }
 
         if (sampledEles.all { it.isNaN() }) return track
@@ -494,19 +463,7 @@ object GpxAndElevationManager {
         }
 
         val startIdx = closestIdx.coerceIn(0, eles.lastIndex)
-        var climb = 0.0
-        var descent = 0.0
-        var refEle = eles[startIdx]
-        for (i in (startIdx + 1) until eles.size) {
-            val diff = eles[i] - refEle
-            if (diff >= ELE_HYSTERESIS_M) {
-                climb += diff
-                refEle = eles[i]
-            } else if (diff <= -ELE_HYSTERESIS_M) {
-                descent += -diff
-                refEle = eles[i]
-            }
-        }
+        val (climb, descent) = computeClimbDescent(eles, startIdx, eles.lastIndex)
 
         val startDist = cum.getOrElse(startIdx) { 0.0 }
         val totalDist = cum.lastOrNull() ?: startDist
@@ -568,18 +525,10 @@ object GpxAndElevationManager {
         val wp = track.waypoints.firstOrNull { it.shapeIndex > startIdx + 2 } ?: return null
         val wpDist = (cum.getOrElse(wp.shapeIndex) { curDist } - curDist).coerceAtLeast(0.0)
 
-        var climbToWp = 0.0
-        if (eles.size == track.geometry.size && wp.shapeIndex > startIdx) {
-            var ref = eles[startIdx]
-            for (i in (startIdx + 1)..wp.shapeIndex.coerceAtMost(eles.lastIndex)) {
-                val diff = eles[i] - ref
-                if (diff >= ELE_HYSTERESIS_M) {
-                    climbToWp += diff
-                    ref = eles[i]
-                } else if (diff <= -ELE_HYSTERESIS_M) {
-                    ref = eles[i]
-                }
-            }
+        val climbToWp = if (eles.size == track.geometry.size && wp.shapeIndex > startIdx) {
+            computeClimbDescent(eles, startIdx, wp.shapeIndex.coerceAtMost(eles.lastIndex)).first
+        } else {
+            0.0
         }
 
         return NextWaypointInfo(
@@ -609,12 +558,23 @@ object GpxAndElevationManager {
         return arr
     }
 
-    private fun escapeXml(s: String): String =
-        s.replace("&", "&amp;")
-            .replace("<", "&lt;")
-            .replace(">", "&gt;")
-            .replace("\"", "&quot;")
-            .replace("'", "&apos;")
+    private fun computeClimbDescent(eles: DoubleArray, startIdx: Int, endIdx: Int): Pair<Double, Double> {
+        if (endIdx <= startIdx || eles.size < 2) return 0.0 to 0.0
+        var climb = 0.0
+        var descent = 0.0
+        var ref = eles[startIdx]
+        for (i in (startIdx + 1)..endIdx) {
+            val d = eles[i] - ref
+            if (d >= ELE_HYSTERESIS_M) {
+                climb += d
+                ref = eles[i]
+            } else if (d <= -ELE_HYSTERESIS_M) {
+                descent += -d
+                ref = eles[i]
+            }
+        }
+        return climb to descent
+    }
 
     private fun estimateDurationSeconds(totalDist: Double, totalClimb: Double, mode: TravelMode): Double =
         when (mode) {
@@ -635,25 +595,11 @@ object GpxAndElevationManager {
         return cum
     }
 
-    internal fun haversineMeters(a: GeoCoord, b: GeoCoord): Double {
-        val dLat = Math.toRadians(b.latitude - a.latitude)
-        val dLon = Math.toRadians(b.longitude - a.longitude)
-        val lat1 = Math.toRadians(a.latitude)
-        val lat2 = Math.toRadians(b.latitude)
-        val sinLat = sin(dLat / 2.0)
-        val sinLon = sin(dLon / 2.0)
-        val h = sinLat * sinLat + cos(lat1) * cos(lat2) * sinLon * sinLon
-        return 2.0 * EARTH_RADIUS_M * atan2(sqrt(h), sqrt((1.0 - h).coerceAtLeast(0.0)))
-    }
+    internal fun haversineMeters(a: GeoCoord, b: GeoCoord): Double =
+        GeoMath.haversineMeters(a, b)
 
-    internal fun bearingDegrees(from: GeoCoord, to: GeoCoord): Double {
-        val lat1 = Math.toRadians(from.latitude)
-        val lat2 = Math.toRadians(to.latitude)
-        val dLon = Math.toRadians(to.longitude - from.longitude)
-        val y = sin(dLon) * cos(lat2)
-        val x = cos(lat1) * sin(lat2) - sin(lat1) * cos(lat2) * cos(dLon)
-        return (Math.toDegrees(atan2(y, x)) + 360.0) % 360.0
-    }
+    internal fun bearingDegrees(from: GeoCoord, to: GeoCoord): Double =
+        GeoMath.bearingDegrees(from, to)
 
     private fun findClosestPoint(point: GeoCoord, geom: List<GeoCoord>): Pair<Int, Double> {
         var bestIdx = 0
@@ -679,21 +625,8 @@ object GpxAndElevationManager {
         }
     }
 
-    private fun computeTotalClimb(eles: DoubleArray): Double {
-        if (eles.size < 2) return 0.0
-        var climb = 0.0
-        var ref = eles[0]
-        for (i in 1 until eles.size) {
-            val d = eles[i] - ref
-            if (d >= ELE_HYSTERESIS_M) {
-                climb += d
-                ref = eles[i]
-            } else if (d <= -ELE_HYSTERESIS_M) {
-                ref = eles[i]
-            }
-        }
-        return climb
-    }
+    private fun computeTotalClimb(eles: DoubleArray): Double =
+        computeClimbDescent(eles, 0, eles.lastIndex).first
 
     private fun projectWaypoints(
         raw: List<RouteWaypoint>,

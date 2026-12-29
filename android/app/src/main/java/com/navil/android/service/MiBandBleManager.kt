@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.update
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 class MiBandBleManager(context: Context) {
     private val appContext = context.applicationContext
@@ -28,8 +29,8 @@ class MiBandBleManager(context: Context) {
     private val _state = MutableStateFlow(BleUiState())
     val state: StateFlow<BleUiState> = _state.asStateFlow()
 
-    private val deviceMap = LinkedHashMap<String, BluetoothDevice>()
-    private val discoveredMap = LinkedHashMap<String, BandDevice>()
+    private val deviceMap = ConcurrentHashMap<String, BluetoothDevice>()
+    private val discoveredMap = ConcurrentHashMap<String, BandDevice>()
     private var activeGatt: BluetoothGatt? = null
     var lastConnectedAddress: String? = null
         private set
@@ -119,7 +120,7 @@ class MiBandBleManager(context: Context) {
             }
             val serviceUuids = gatt.services.map { it.uuid.toString() }
             _state.update { it.copy(discoveredServices = serviceUuids) }
-            appendLog("Ditemukan ${serviceUuids.size} GATT services.")
+            appendLog("Found ${serviceUuids.size} GATT services.")
             gatt.services.forEach { svc ->
                 val chars = svc.characteristics.joinToString(", ") { it.uuid.toString().take(8) }
                 appendLog("Svc ${svc.uuid.toString().take(8)} -> [$chars]")
@@ -168,7 +169,7 @@ class MiBandBleManager(context: Context) {
                 status = if (activeGatt == null) "Disconnected" else it.status
             )
         }
-        appendLog("Scan BLE dihentikan.")
+        appendLog("BLE scan stopped.")
     }
 
     @SuppressLint("MissingPermission")

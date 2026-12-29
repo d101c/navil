@@ -231,7 +231,8 @@ object TripHistoryManager {
         if (!file.exists()) return emptyList()
         return try {
             parseTripsJson(file.readText())
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            logWarn("Failed to load trip history: ${e.message}")
             emptyList()
         }
     }
@@ -246,8 +247,13 @@ object TripHistoryManager {
                 file.writeText(payload)
                 tmp.delete()
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            logWarn("Failed to persist trip history: ${e.message}")
         }
+    }
+
+    private fun logWarn(msg: String) {
+        runCatching { android.util.Log.w("TripHistory", msg) }
     }
 
     internal fun encodeTripsJson(list: List<TripRecord>): String {
@@ -333,7 +339,8 @@ object TripHistoryManager {
                 )
             }
             out
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            logWarn("Failed to parse trip history JSON: ${e.message}")
             emptyList()
         }
     }

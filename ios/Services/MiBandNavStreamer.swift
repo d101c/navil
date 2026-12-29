@@ -326,12 +326,13 @@ final class MiBandNavStreamer {
         sendJson(["type": "jb", "id": id, "n": total])
         try? await Task.sleep(nanoseconds: link.hasPendingWrites ? 20_000_000 : 5_000_000)
 
-        let chars = Array(b64)
+        let utf8 = b64.utf8
+        var chunkStart = utf8.startIndex
         for i in 0..<total {
             guard link.isAuthenticated, !link.isInstallingRpk, !Task.isCancelled, frameGeneration == gen else { return }
-            let start = i * chunkSize
-            let end = min(start + chunkSize, chars.count)
-            sendJson(["type": "jc", "id": id, "i": i, "d": String(chars[start..<end])])
+            let chunkEnd = utf8.index(chunkStart, offsetBy: chunkSize, limitedBy: utf8.endIndex) ?? utf8.endIndex
+            sendJson(["type": "jc", "id": id, "i": i, "d": String(b64[chunkStart..<chunkEnd])])
+            chunkStart = chunkEnd
             if link.hasPendingWrites {
                 // Sleeping alone lets chunks pile up on a slow link and reach the band in a burst.
                 while link.hasPendingWrites && link.isAuthenticated && !Task.isCancelled && frameGeneration == gen {

@@ -29,6 +29,7 @@ import com.navil.android.service.UniversalNotifPolicy
 import com.navil.android.service.UniversalWatchNotifier
 import com.navil.android.service.VoiceGuidancePolicy
 import com.navil.android.service.VoiceGuidanceService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -152,7 +153,8 @@ class BandNavApplication : Application() {
             var mapJob: Job? = null
             var inFlightMapManeuver: String? = null
             while (true) {
-                val state = navigationRepository.state.value
+                try {
+                    val state = navigationRepository.state.value
                 val step = state.currentStep
                 val ext = _externalNavState.value
                 val useGoogleMaps = preferences.googleMapsBridge && ext.active
@@ -191,9 +193,7 @@ class BandNavApplication : Application() {
                             sppClient.launchBandApp { msg -> bleManager.logExternal(msg) }
                             delay(650L)
                         }
-                        val distM = if (ext.distance.endsWith(" m")) {
-                            ext.distance.substringBefore(' ').toDoubleOrNull() ?: 999.0
-                        } else 999.0
+                        val distM = parseExternalDistanceMeters(ext.distance)
                         val vibMode = vibrationPolicy.resolve(distM, "gmaps_${ext.maneuver.name}", state.speedKmh, ext.maneuver == TurnManeuver.ARRIVE)
                         sppClient.sendNavVector(
                             speedKmh = state.speedKmh,
@@ -434,7 +434,25 @@ class BandNavApplication : Application() {
                             it.speedKmh != state.speedKmh
                     }
                 }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    bleManager.logExternal("Band stream error: ${e.message}")
+                    delay(1_000L)
+                }
             }
+        }
+    }
+
+    private fun parseExternalDistanceMeters(raw: String): Double {
+        val text = raw.trim().lowercase(java.util.Locale.US)
+        val num = text.substringBefore(' ').replace(',', '.').toDoubleOrNull() ?: return 999.0
+        return when {
+            text.endsWith(" km") -> num * 1000.0
+            text.endsWith(" mi") -> num * 1609.344
+            text.endsWith(" ft") -> num * 0.3048
+            text.endsWith(" m") -> num
+            else -> 999.0
         }
     }
 

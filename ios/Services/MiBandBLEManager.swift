@@ -46,7 +46,9 @@ final class MiBandBLEManager: NSObject, ObservableObject {
         installedRpkVersionCode = 0
     }
 
-    private var centralManager: CBCentralManager!
+    private lazy var centralManager: CBCentralManager = {
+        CBCentralManager(delegate: self, queue: nil)
+    }()
     private var peripherals: [UUID: CBPeripheral] = [:]
     private var activePeripheral: CBPeripheral?
     private var charRx5E: CBCharacteristic?
@@ -68,6 +70,13 @@ final class MiBandBLEManager: NSObject, ObservableObject {
     private var pendingAuthKey: Data?
     private var txSeq: UInt8 = 2
     private var handshakeTimeout: Task<Void, Never>?
+    private var reconnectTask: Task<Void, Never>?
+    private var isScanningFolder = false
+    private static let logTimeFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "HH:mm:ss"
+        return df
+    }()
     /// Overrides the "Identify as Android" setting while revealing a freshly installed app.
     private var forceAndroid = false
     private var authStage: AuthStage = .idle
@@ -98,7 +107,7 @@ final class MiBandBLEManager: NSObject, ObservableObject {
 
     override init() {
         super.init()
-        centralManager = CBCentralManager(delegate: self, queue: nil)
+        _ = centralManager
     }
 
     // MARK: - Zero-Input Folder Auto-Connect
@@ -138,16 +147,29 @@ final class MiBandBLEManager: NSObject, ObservableObject {
     }
 
     func applyMiFitnessFolder(url: URL) {
-        do {
-            let info = try MiFitnessKeyReader.scanFolder(url: url)
-            pairingInfo = info
-            if let keyHex = info.encryptKeyHex, let keyData = Data(hexString: keyHex), keyData.count == 16 {
-                pendingAuthKey = keyData
-                appendLog("Mi Fitness key OK (\(info.deviceName), \(info.encryptKeyPreview ?? ""))")
-                connectDirectly()
+        guard !isScanningFolder else { return }
+        isScanningFolder = true
+        Task { @MainActor [weak self] in
+            defer { self?.isScanningFolder = false }
+            let result = await Task.detached(priority: .userInitiated) { () -> Result<BandPairingInfo, Error> in
+                do {
+                    return .success(try MiFitnessKeyReader.scanFolder(url: url))
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+            guard let self else { return }
+            switch result {
+            case .success(let info):
+                self.pairingInfo = info
+                if let keyHex = info.encryptKeyHex, let keyData = Data(hexString: keyHex), keyData.count == 16 {
+                    self.pendingAuthKey = keyData
+                    self.appendLog("Mi Fitness key OK (\(info.deviceName), \(info.encryptKeyPreview ?? ""))")
+                    self.connectDirectly()
+                }
+            case .failure(let error):
+                self.appendLog("Mi Fitness folder error: \(error.localizedDescription)")
             }
-        } catch {
-            appendLog("Mi Fitness folder error: \(error.localizedDescription)")
         }
     }
 
@@ -160,12 +182,8 @@ final class MiBandBLEManager: NSObject, ObservableObject {
         // The stream loop calls this every tick: do not restart an attempt that is already running.
         if let p = activePeripheral, p.state != .disconnected { return }
         if pendingAuthKey == nil, let url = MiFitnessKeyReader.resolveSavedFolderURL() {
-            if let info = try? MiFitnessKeyReader.scanFolder(url: url),
-               let keyHex = info.encryptKeyHex,
-               let keyData = Data(hexString: keyHex) {
-                pairingInfo = info
-                pendingAuthKey = keyData
-            }
+            applyMiFitnessFolder(url: url)
+            return
         }
         guard pendingAuthKey != nil else {
             connectionStatus = "Select Mi Fitness Folder"
@@ -241,6 +259,8 @@ final class MiBandBLEManager: NSObject, ObservableObject {
     }
 
     private func connect(peripheral: CBPeripheral) {
+        reconnectTask?.cancel()
+        reconnectTask = nil
         stopScan()
         if let pending = activePeripheral, pending !== peripheral {
             centralManager.cancelPeripheralConnection(pending)
@@ -258,6 +278,8 @@ final class MiBandBLEManager: NSObject, ObservableObject {
     }
 
     func disconnect() {
+        reconnectTask?.cancel()
+        reconnectTask = nil
         guard let peripheral = activePeripheral else { return }
         drop(peripheral)
         connectionStatus = "Band Disconnected"
@@ -460,7 +482,10 @@ final class MiBandBLEManager: NSObject, ObservableObject {
 
     func sendEncryptedCommand(_ plain: Data, highPriority: Bool = false) {
         guard let keys = sessionKeys else { return }
-        let encrypted = MiWearProtocol.aes128Ctr(key: keys.encKey, data: plain)
+        guard let encrypted = MiWearProtocol.aes128Ctr(key: keys.encKey, data: plain) else {
+            appendLog("BLE V2: AES-128-CTR encryption failed, command dropped.")
+            return
+        }
         let frame = MiWearProtocol.encodeDataFrame(
             seq: nextSeq(),
             channel: MiWearProtocol.chPb,
@@ -498,7 +523,16 @@ final class MiBandBLEManager: NSObject, ObservableObject {
             if frame.type == MiWearProtocol.pktSessionConfig {
                 appendLog("BLE V2: SessionConfig reply \(hex(frame.body))")
                 var rng = Data(count: 16)
-                _ = rng.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!) }
+                let rngStatus = rng.withUnsafeMutableBytes { buf -> OSStatus in
+                    guard let base = buf.baseAddress else { return errSecMemoryError }
+                    return SecRandomCopyBytes(kSecRandomDefault, 16, base)
+                }
+                guard rngStatus == errSecSuccess else {
+                    if let peripheral = activePeripheral { drop(peripheral) }
+                    connectionStatus = "Auth RNG Failed"
+                    appendLog("BLE V2: SecRandomCopyBytes failed (\(rngStatus)).")
+                    return
+                }
                 phoneNonce = rng
                 let step1 = MiWearProtocol.buildAuthStep1(phoneNonce: phoneNonce)
                 let pkt = MiWearProtocol.encodeDataFrame(seq: 0, channel: MiWearProtocol.chPb, opcode: MiWearProtocol.opPlain, payload: step1)
@@ -559,9 +593,16 @@ final class MiBandBLEManager: NSObject, ObservableObject {
             guard frame.type == MiWearProtocol.pktData,
                   let data = MiWearProtocol.unpackData(frame.body),
                   let keys = sessionKeys else { return }
-            let decoded = data.opcode == MiWearProtocol.opEncrypted
-                ? MiWearProtocol.aes128Ctr(key: keys.decKey, data: data.payload)
-                : data.payload
+            let decoded: Data
+            if data.opcode == MiWearProtocol.opEncrypted {
+                guard let decrypted = MiWearProtocol.aes128Ctr(key: keys.decKey, data: data.payload) else {
+                    appendLog("BLE V2: AES-128-CTR decryption failed, frame dropped.")
+                    return
+                }
+                decoded = decrypted
+            } else {
+                decoded = data.payload
+            }
             if let action = MiBandNavStreamer.extractBandCommandAction(from: decoded) {
                 appendLog("Band cmd: \(action)")
                 onBandCommand?(action)
@@ -633,10 +674,8 @@ final class MiBandBLEManager: NSObject, ObservableObject {
     }
 
     func appendLog(_ message: String) {
-        let df = DateFormatter()
-        df.dateFormat = "HH:mm:ss"
         NSLog("NavilLog %@", message)
-        logs.insert("[\(df.string(from: Date()))] \(message)", at: 0)
+        logs.insert("[\(Self.logTimeFormatter.string(from: Date()))] \(message)", at: 0)
         if logs.count > 200 { logs.removeLast() }
     }
 }
@@ -709,14 +748,18 @@ extension MiBandBLEManager: CBCentralManagerDelegate {
     }
 
     nonisolated func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
-        Task { @MainActor in
-            guard peripheral === activePeripheral else { return }
-            appendLog("Connection failed: \(error?.localizedDescription ?? "unknown")")
-            activePeripheral = nil
-            resetLink()
-            connectionStatus = "Connect Failed"
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
-            if activePeripheral == nil { connectDirectly() }
+        Task { @MainActor [weak self] in
+            guard let self, peripheral === self.activePeripheral else { return }
+            self.appendLog("Connection failed: \(error?.localizedDescription ?? "unknown")")
+            self.activePeripheral = nil
+            self.resetLink()
+            self.connectionStatus = "Connect Failed"
+            self.reconnectTask?.cancel()
+            self.reconnectTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                guard !Task.isCancelled, let self, self.activePeripheral == nil else { return }
+                self.connectDirectly()
+            }
         }
     }
 

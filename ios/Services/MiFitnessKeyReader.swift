@@ -1,11 +1,15 @@
 import Foundation
+import Security
 
 /// Reads Xiaomi pairing metadata (`encryptKey`, MAC address, device name) from a
 /// user-selected `Mi Fitness` folder in the iOS Files app.
-/// Read-only: never modifies files, never persists keys, never transmits keys externally.
+/// Read-only on folder files; manually entered keys are stored in the iOS Keychain.
+/// Never transmits keys externally.
 enum MiFitnessKeyReader {
     private static let bookmarkDefaultsKey = "mi_fitness_folder_bookmark"
     private static let manualKeyDefaultsKey = "navil_manual_auth_key_hex"
+    private static let keychainService = "com.navil.app"
+    private static let keychainAccount = "manual_auth_key_hex"
 
     static func saveManualKey(_ rawHex: String) -> BandPairingInfo? {
         let cleaned = rawHex
@@ -13,22 +17,27 @@ enum MiFitnessKeyReader {
             .lowercased()
             .filter { $0.isHexDigit }
         guard cleaned.count == 32 else { return nil }
-        UserDefaults.standard.set(cleaned, forKey: manualKeyDefaultsKey)
-        let preview = "\(cleaned.prefix(4))••••\(cleaned.suffix(4))"
-        return BandPairingInfo(
-            deviceName: "Xiaomi Smart Band 9",
-            macAddress: nil,
-            hasEncryptKey: true,
-            encryptKeyHex: cleaned,
-            encryptKeyPreview: preview,
-            sourceFile: "Manual"
-        )
+        guard writeKeychainValue(cleaned) else { return nil }
+        UserDefaults.standard.removeObject(forKey: manualKeyDefaultsKey)
+        return manualPairingInfo(for: cleaned)
     }
 
     static func loadManualKey() -> BandPairingInfo? {
-        guard let key = UserDefaults.standard.string(forKey: manualKeyDefaultsKey), key.count == 32 else {
-            return nil
+        if let key = readKeychainValue(), key.count == 32 {
+            return manualPairingInfo(for: key)
         }
+        // One-time migration from legacy plaintext UserDefaults storage.
+        if let legacy = UserDefaults.standard.string(forKey: manualKeyDefaultsKey), legacy.count == 32 {
+            let cleaned = legacy.lowercased().filter { $0.isHexDigit }
+            if cleaned.count == 32, writeKeychainValue(cleaned) {
+                UserDefaults.standard.removeObject(forKey: manualKeyDefaultsKey)
+                return manualPairingInfo(for: cleaned)
+            }
+        }
+        return nil
+    }
+
+    private static func manualPairingInfo(for key: String) -> BandPairingInfo {
         let preview = "\(key.prefix(4))••••\(key.suffix(4))"
         return BandPairingInfo(
             deviceName: "Xiaomi Smart Band 9",
@@ -38,6 +47,36 @@ enum MiFitnessKeyReader {
             encryptKeyPreview: preview,
             sourceFile: "Manual"
         )
+    }
+
+    private static func writeKeychainValue(_ value: String) -> Bool {
+        let data = Data(value.utf8)
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: keychainAccount
+        ]
+        SecItemDelete(query as CFDictionary)
+        var attrs = query
+        attrs[kSecValueData as String] = data
+        attrs[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        return SecItemAdd(attrs as CFDictionary, nil) == errSecSuccess
+    }
+
+    private static func readKeychainValue() -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: keychainAccount,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var result: AnyObject?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+              let data = result as? Data else {
+            return nil
+        }
+        return String(data: data, encoding: .utf8)
     }
 
     struct ScanError: LocalizedError {

@@ -36,6 +36,30 @@ class BandHomeFragment : Fragment() {
     private val binding get() = _binding!!
 
     private val app get() = requireActivity().application as BandNavApplication
+    private val previewWidth = 192
+    private val previewHeight = 490
+    private var previewBitmap: Bitmap? = null
+    private var previewCanvas: Canvas? = null
+    private var lastPreviewKey: PreviewKey? = null
+    private val clockFormat = SimpleDateFormat("HH:mm", Locale.US)
+    private val previewFillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val previewTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+    }
+    private val arrowStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        strokeWidth = 14f
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val arrowFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        style = Paint.Style.FILL
+    }
+    private val arrowHeadPath = Path()
+    private val scratchRect = RectF()
+    private val boldTypeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -438,24 +462,39 @@ class BandHomeFragment : Fragment() {
             else -> "Ready"
         }
         val maneuver = if (useExt) ext.maneuver else (step?.maneuver ?: TurnManeuver.STRAIGHT)
-        val clockText = SimpleDateFormat("HH:mm", Locale.US).format(Date())
-
-        val w = 192
-        val h = 490
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        canvas.drawColor(Color.rgb(9, 9, 11))
-
-        val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textAlign = Paint.Align.CENTER
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
+        val clockText = clockFormat.format(Date())
 
         val isLandscape = app.preferences.bandOrientation == BandPreferences.ORIENTATION_LANDSCAPE
         val darkMap = app.latestDarkMap.value
         // Same rule as the band: idle screen unless something is being streamed.
         val isStandby = !useExt && !nav.isNavigating && !(app.preferences.hudWithoutRoute && connected)
+
+        val key = PreviewKey(
+            distanceText = distanceText,
+            speedText = speedText,
+            statusText = statusText,
+            maneuver = maneuver,
+            clockText = clockText,
+            isLandscape = isLandscape,
+            isStandby = isStandby,
+            connected = connected,
+            darkMapId = System.identityHashCode(darkMap)
+        )
+        if (key == lastPreviewKey && previewBitmap != null) return
+        lastPreviewKey = key
+
+        val w = previewWidth
+        val h = previewHeight
+        val bmp = previewBitmap ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also {
+            previewBitmap = it
+            previewCanvas = Canvas(it)
+        }
+        val canvas = previewCanvas ?: Canvas(bmp).also { previewCanvas = it }
+        canvas.drawColor(Color.rgb(9, 9, 11))
+
+        val fill = previewFillPaint
+        val textPaint = previewTextPaint
+        textPaint.typeface = boldTypeface
 
         if (isStandby) {
             fill.color = Color.rgb(24, 24, 27)
@@ -538,22 +577,15 @@ class BandHomeFragment : Fragment() {
     }
 
     private fun drawArrow(canvas: Canvas, cx: Float, cy: Float, r: Float, maneuver: TurnManeuver) {
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            strokeWidth = 14f
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-        }
-        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            style = Paint.Style.FILL
-        }
+        val paint = arrowStrokePaint
+        val fill = arrowFillPaint
+        val head = arrowHeadPath
+        head.reset()
 
         when (maneuver) {
             TurnManeuver.STRAIGHT -> {
                 canvas.drawLine(cx, cy + r, cx, cy - r * 0.4f, paint)
-                val head = Path().apply {
+                head.apply {
                     moveTo(cx, cy - r)
                     lineTo(cx - r * 0.6f, cy - r * 0.1f)
                     lineTo(cx + r * 0.6f, cy - r * 0.1f)
@@ -564,7 +596,7 @@ class BandHomeFragment : Fragment() {
             TurnManeuver.TURN_RIGHT -> {
                 canvas.drawLine(cx - r * 0.4f, cy + r, cx - r * 0.4f, cy - r * 0.2f, paint)
                 canvas.drawLine(cx - r * 0.4f, cy - r * 0.2f, cx + r * 0.45f, cy - r * 0.2f, paint)
-                val head = Path().apply {
+                head.apply {
                     moveTo(cx + r, cy - r * 0.2f)
                     lineTo(cx + r * 0.2f, cy - r * 0.7f)
                     lineTo(cx + r * 0.2f, cy + r * 0.3f)
@@ -575,7 +607,7 @@ class BandHomeFragment : Fragment() {
             TurnManeuver.TURN_LEFT -> {
                 canvas.drawLine(cx + r * 0.4f, cy + r, cx + r * 0.4f, cy - r * 0.2f, paint)
                 canvas.drawLine(cx + r * 0.4f, cy - r * 0.2f, cx - r * 0.45f, cy - r * 0.2f, paint)
-                val head = Path().apply {
+                head.apply {
                     moveTo(cx - r, cy - r * 0.2f)
                     lineTo(cx - r * 0.2f, cy - r * 0.7f)
                     lineTo(cx - r * 0.2f, cy + r * 0.3f)
@@ -585,7 +617,7 @@ class BandHomeFragment : Fragment() {
             }
             TurnManeuver.SLIGHT_LEFT, TurnManeuver.KEEP_LEFT, TurnManeuver.FORK_LEFT -> {
                 canvas.drawLine(cx + r * 0.3f, cy + r, cx - r * 0.45f, cy - r * 0.45f, paint)
-                val head = Path().apply {
+                head.apply {
                     moveTo(cx - r * 0.85f, cy - r * 0.85f)
                     lineTo(cx + r * 0.05f, cy - r * 0.65f)
                     lineTo(cx - r * 0.65f, cy + r * 0.05f)
@@ -595,7 +627,7 @@ class BandHomeFragment : Fragment() {
             }
             TurnManeuver.SLIGHT_RIGHT, TurnManeuver.KEEP_RIGHT, TurnManeuver.FORK_RIGHT -> {
                 canvas.drawLine(cx - r * 0.3f, cy + r, cx + r * 0.45f, cy - r * 0.45f, paint)
-                val head = Path().apply {
+                head.apply {
                     moveTo(cx + r * 0.85f, cy - r * 0.85f)
                     lineTo(cx - r * 0.05f, cy - r * 0.65f)
                     lineTo(cx + r * 0.65f, cy + r * 0.05f)
@@ -606,7 +638,7 @@ class BandHomeFragment : Fragment() {
             TurnManeuver.SHARP_LEFT -> {
                 canvas.drawLine(cx + r * 0.4f, cy + r, cx + r * 0.4f, cy - r * 0.3f, paint)
                 canvas.drawLine(cx + r * 0.4f, cy - r * 0.3f, cx - r * 0.4f, cy + r * 0.3f, paint)
-                val head = Path().apply {
+                head.apply {
                     moveTo(cx - r * 0.85f, cy + r * 0.65f)
                     lineTo(cx - r * 0.55f, cy - r * 0.2f)
                     lineTo(cx + r * 0.05f, cy + r * 0.45f)
@@ -617,7 +649,7 @@ class BandHomeFragment : Fragment() {
             TurnManeuver.SHARP_RIGHT -> {
                 canvas.drawLine(cx - r * 0.4f, cy + r, cx - r * 0.4f, cy - r * 0.3f, paint)
                 canvas.drawLine(cx - r * 0.4f, cy - r * 0.3f, cx + r * 0.4f, cy + r * 0.3f, paint)
-                val head = Path().apply {
+                head.apply {
                     moveTo(cx + r * 0.85f, cy + r * 0.65f)
                     lineTo(cx + r * 0.55f, cy - r * 0.2f)
                     lineTo(cx - r * 0.05f, cy + r * 0.45f)
@@ -629,7 +661,7 @@ class BandHomeFragment : Fragment() {
                 canvas.drawCircle(cx, cy - r * 0.05f, r * 0.45f, paint)
                 canvas.drawLine(cx, cy + r, cx, cy + r * 0.4f, paint)
                 canvas.drawLine(cx, cy - r * 0.5f, cx, cy - r * 0.85f, paint)
-                val head = Path().apply {
+                head.apply {
                     moveTo(cx, cy - r)
                     lineTo(cx - r * 0.35f, cy - r * 0.55f)
                     lineTo(cx + r * 0.35f, cy - r * 0.55f)
@@ -639,8 +671,9 @@ class BandHomeFragment : Fragment() {
             }
             TurnManeuver.U_TURN -> {
                 canvas.drawLine(cx + r * 0.45f, cy + r, cx + r * 0.45f, cy - r * 0.35f, paint)
-                canvas.drawArc(RectF(cx - r * 0.45f, cy - r * 0.9f, cx + r * 0.45f, cy + r * 0.1f), 180f, 180f, false, paint)
-                val head = Path().apply {
+                scratchRect.set(cx - r * 0.45f, cy - r * 0.9f, cx + r * 0.45f, cy + r * 0.1f)
+                canvas.drawArc(scratchRect, 180f, 180f, false, paint)
+                head.apply {
                     moveTo(cx - r * 0.45f, cy + r * 0.55f)
                     lineTo(cx - r * 0.9f, cy - r * 0.15f)
                     lineTo(cx, cy - r * 0.15f)
@@ -656,14 +689,12 @@ class BandHomeFragment : Fragment() {
     }
 
     private fun installBundledRpk() {
-        val ble = app.bleManager
-        val spp = app.sppClient
-        val prefs = app.preferences
+        val currentApp = app
+        val spp = currentApp.sppClient
         binding.installRpkRow.isEnabled = false
         binding.installRpkText.text = "Installing RPK..."
         viewLifecycleOwner.lifecycleScope.launch {
-            val report = spp.installBundledRpk(prefs) { msg -> ble.logExternal(msg) }
-            ble.logExternal(report.details)
+            val report = currentApp.installBundledRpkWithLog()
             _binding?.let { b ->
                 b.installRpkRow.isEnabled = true
                 updateRpkVersionUi(spp.isNavilRpkInstalled.value)
@@ -754,8 +785,24 @@ class BandHomeFragment : Fragment() {
 
     override fun onDestroyView() {
         super.onDestroyView()
+        lastPreviewKey = null
+        previewCanvas = null
+        previewBitmap?.recycle()
+        previewBitmap = null
         _binding = null
     }
+
+    private data class PreviewKey(
+        val distanceText: String,
+        val speedText: String,
+        val statusText: String,
+        val maneuver: TurnManeuver,
+        val clockText: String,
+        val isLandscape: Boolean,
+        val isStandby: Boolean,
+        val connected: Boolean,
+        val darkMapId: Int
+    )
 
     private data class BandSnapshot(
         val authenticated: Boolean,

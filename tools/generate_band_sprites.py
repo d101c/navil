@@ -8,6 +8,7 @@ Equivalently: stored.rotate(+90, expand=True) -> upright.
 
 from __future__ import annotations
 
+import json
 import math
 import os
 from pathlib import Path
@@ -17,6 +18,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 OUT_DIR = REPO_ROOT / "band-app" / "src" / "common" / "sprites"
+METRICS_PATH = REPO_ROOT / "band-app" / "sprite_metrics.json"
 
 FONT_CANDIDATES_BOLD = [
     "/usr/share/fonts/TTF/Roboto-Bold.ttf",
@@ -286,14 +288,14 @@ def render_exit_badge(
 
 
 def generate_all() -> Dict[str, Tuple[int, int]]:
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    for old in OUT_DIR.glob("*.png"):
-        old.unlink()
-
     font_bold_path = pick_font_path(FONT_CANDIDATES_BOLD)
     font_med_path = pick_font_path(FONT_CANDIDATES_MEDIUM)
     print(f"Using bold font:   {font_bold_path}")
     print(f"Using medium font: {font_med_path}")
+
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    for old in OUT_DIR.glob("*.png"):
+        old.unlink()
 
     dims: Dict[str, Tuple[int, int]] = {}
 
@@ -371,6 +373,15 @@ def generate_all() -> Dict[str, Tuple[int, int]]:
         img = render_exit_badge(digit, e_font, size_px=24, margin_px=3)
         dims[f"e_{digit}.png"] = save_rotated_rgba(img, OUT_DIR / f"e_{digit}.png")
 
+    metrics = {
+        "d_w": 40,
+        "s_w": 32,
+        "c_w": 22,
+        "d_h": {k[2:-4]: v[1] for k, v in sorted(dims.items()) if k.startswith("d_")},
+        "s_h": {k[2:-4]: v[1] for k, v in sorted(dims.items()) if k.startswith("s_") and not k.startswith("s_red_") and k not in ("s_kmh.png", "s_mph.png")},
+        "c_h": {k[2:-4]: v[1] for k, v in sorted(dims.items()) if k.startswith("c_")},
+    }
+    METRICS_PATH.write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
     return dims
 
 

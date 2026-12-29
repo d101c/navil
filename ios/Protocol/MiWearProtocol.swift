@@ -353,7 +353,12 @@ enum MiWearProtocol {
     }
 
     static func verifyWatchHmac(decKey: Data, watchNonce: Data, phoneNonce: Data, watchHmac: Data) -> Bool {
-        hmacSha256(key: decKey, data: watchNonce + phoneNonce) == watchHmac
+        let symKey = SymmetricKey(data: decKey)
+        return HMAC<SHA256>.isValidAuthenticationCode(
+            watchHmac,
+            authenticating: watchNonce + phoneNonce,
+            using: symKey
+        )
     }
 
     static func hmacSha256(key: Data, data: Data) -> Data {
@@ -362,7 +367,10 @@ enum MiWearProtocol {
         return Data(mac)
     }
 
-    static func aes128Ctr(key: Data, data: Data) -> Data {
+    /// AES-128-CTR with the session key reused as the initial counter block, matching Xiaomi MiWear FW.
+    /// Fails closed (returns `nil`) if the key length is invalid or CommonCrypto reports an error.
+    static func aes128Ctr(key: Data, data: Data) -> Data? {
+        guard key.count == kCCKeySizeAES128 else { return nil }
         var cryptor: CCCryptorRef?
         let status = key.withUnsafeBytes { keyPtr in
             key.withUnsafeBytes { ivPtr in
@@ -380,7 +388,7 @@ enum MiWearProtocol {
                 )
             }
         }
-        guard status == kCCSuccess, let cryptor else { return data }
+        guard status == kCCSuccess, let cryptor else { return nil }
         defer { CCCryptorRelease(cryptor) }
 
         var out = Data(count: data.count + kCCBlockSizeAES128)
@@ -395,7 +403,7 @@ enum MiWearProtocol {
                 )
             }
         }
-        guard updateStatus == kCCSuccess else { return data }
+        guard updateStatus == kCCSuccess else { return nil }
         out.count = outLen
         return out
     }

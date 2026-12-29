@@ -362,16 +362,7 @@ final class BandStreamController {
         headingDegrees: CLLocationDirection,
         distanceMeters: Double
     ) -> CLLocationCoordinate2D {
-        guard distanceMeters > 0 else { return origin }
-        let earthRadius = 6_371_000.0
-        let bearing = headingDegrees * .pi / 180.0
-        let dLat = (distanceMeters * cos(bearing)) / earthRadius
-        let cosLat = max(1e-6, cos(origin.latitude * .pi / 180.0))
-        let dLon = (distanceMeters * sin(bearing)) / (earthRadius * cosLat)
-        return CLLocationCoordinate2D(
-            latitude: origin.latitude + dLat * 180.0 / .pi,
-            longitude: origin.longitude + dLon * 180.0 / .pi
-        )
+        GeoMath.projectForward(from: origin, headingDegrees: headingDegrees, distanceMeters: distanceMeters)
     }
 
     private func sendDarkMapIfNeeded() async {

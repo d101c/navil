@@ -11,26 +11,49 @@ import org.osmdroid.views.overlay.Overlay
 
 /** Turn arrows and the rider marker on the phone map, drawn like the band frame. */
 class RouteMarkersOverlay(
-    private val route: List<GeoCoord>,
-    private val rider: GeoCoord?,
-    private val headingDegrees: Float,
+    private var route: List<GeoCoord> = emptyList(),
+    private var rider: GeoCoord? = null,
+    private var headingDegrees: Float = 0f,
     private val scale: Float
 ) : Overlay() {
+    private val scratchPoint = Point()
+    private val scratchGeoPoint = GeoPoint(0.0, 0.0)
+    private val riderScreen = PointF()
+    private val routeScreen = ArrayList<PointF>()
+
+    fun update(route: List<GeoCoord>, rider: GeoCoord?, headingDegrees: Float) {
+        this.route = route
+        this.rider = rider
+        this.headingDegrees = headingDegrees
+    }
+
     override fun draw(canvas: Canvas, projection: Projection) {
-        val riderAt = rider?.let { projection.toScreen(it) } ?: return
+        val currentRider = rider ?: return
+        projection.toScreenInto(currentRider, riderScreen)
         canvas.save()
         canvas.scale(scale, scale)
         if (route.size > 1) {
-            MapFrameRenderer.drawTurnArrows(canvas, route.map { projection.toScreen(it) }, riderAt)
+            ensureRouteBuffer(route.size)
+            for (i in route.indices) {
+                projection.toScreenInto(route[i], routeScreen[i])
+            }
+            MapFrameRenderer.drawTurnArrows(canvas, routeScreen.subList(0, route.size), riderScreen)
         }
         // The phone map is north-up, unlike the heading-up band frame.
-        canvas.rotate(headingDegrees, riderAt.x, riderAt.y)
-        MapFrameRenderer.drawRider(canvas, riderAt.x, riderAt.y)
+        canvas.rotate(headingDegrees, riderScreen.x, riderScreen.y)
+        MapFrameRenderer.drawRider(canvas, riderScreen.x, riderScreen.y)
         canvas.restore()
     }
 
-    private fun Projection.toScreen(coord: GeoCoord): PointF {
-        val pixel = toPixels(GeoPoint(coord.latitude, coord.longitude), Point())
-        return PointF(pixel.x / scale, pixel.y / scale)
+    private fun ensureRouteBuffer(size: Int) {
+        while (routeScreen.size < size) {
+            routeScreen.add(PointF())
+        }
+    }
+
+    private fun Projection.toScreenInto(coord: GeoCoord, out: PointF) {
+        scratchGeoPoint.setCoords(coord.latitude, coord.longitude)
+        toPixels(scratchGeoPoint, scratchPoint)
+        out.set(scratchPoint.x / scale, scratchPoint.y / scale)
     }
 }

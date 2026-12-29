@@ -3,15 +3,12 @@ package com.navil.android.data
 import android.content.Context
 import com.navil.android.model.GeoCoord
 import com.navil.android.model.PlaceResult
+import com.navil.android.util.GeoMath
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
-import kotlin.math.asin
-import kotlin.math.cos
-import kotlin.math.sin
-import kotlin.math.sqrt
 
 data class SavedPlacesModel(
     val home: PlaceResult? = null,
@@ -68,19 +65,7 @@ data class SavedPlacesModel(
 
         private fun PlaceResult.matchesPlace(other: PlaceResult): Boolean =
             name.trim().equals(other.name.trim(), ignoreCase = true) &&
-                haversineMeters(coord, other.coord) <= DEDUP_DISTANCE_METERS
-
-        // Pure Kotlin haversine so unit tests run without android.location.Location stubs.
-        private fun haversineMeters(a: GeoCoord, b: GeoCoord): Double {
-            val earthRadiusM = 6_371_000.0
-            val dLat = Math.toRadians(b.latitude - a.latitude)
-            val dLon = Math.toRadians(b.longitude - a.longitude)
-            val lat1 = Math.toRadians(a.latitude)
-            val lat2 = Math.toRadians(b.latitude)
-            val h = sin(dLat / 2) * sin(dLat / 2) +
-                cos(lat1) * cos(lat2) * sin(dLon / 2) * sin(dLon / 2)
-            return 2.0 * earthRadiusM * asin(sqrt(h.coerceIn(0.0, 1.0)))
-        }
+                GeoMath.haversineMeters(coord, other.coord) <= DEDUP_DISTANCE_METERS
 
         private fun PlaceResult.toJsonObject(): JSONObject = JSONObject().apply {
             put("name", name)

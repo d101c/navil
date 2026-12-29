@@ -11,6 +11,7 @@ import java.io.OutputStream
 import java.util.UUID
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Low-level RFCOMM channel 5 transport for Xiaomi Smart Band 9 (vela-v5).
@@ -26,7 +27,7 @@ internal class MiBandSppTransport {
     private var output: OutputStream? = null
     private var rxBuffer: ByteArray = ByteArray(0)
     private var readerThread: Thread? = null
-    private var txSeq: Int = 2
+    private val txSeq = AtomicInteger(2)
 
     @Volatile var autoAckEnabled: Boolean = false
     @Volatile var onIncomingData: ((MiWearProtocol.DataPayload) -> Unit)? = null
@@ -47,15 +48,11 @@ internal class MiBandSppTransport {
         socket = sock
         input = sock.inputStream
         output = sock.outputStream
-        txSeq = 2
+        txSeq.set(2)
         startReaderLoop(sock.inputStream, onLog)
     }
 
-    fun nextSeq(): Int {
-        val s = txSeq and 0xFF
-        txSeq = (txSeq + 1) and 0xFF
-        return s
-    }
+    fun nextSeq(): Int = txSeq.getAndUpdate { (it + 1) and 0xFF } and 0xFF
 
     fun writeRaw(bytes: ByteArray) {
         synchronized(writeLock) {
@@ -98,6 +95,32 @@ internal class MiBandSppTransport {
         return null
     }
 
+    /**
+     * Reads data frames until [timeoutMs] expires, decrypting encrypted payloads and returning
+     * the first non-null result produced by [match].
+     */
+    fun <T : Any> awaitCommand(
+        keys: MiWearProtocol.SessionKeys,
+        timeoutMs: Long,
+        onLog: (String) -> Unit,
+        match: (cmd: MiWearProtocol.PbMessage, decoded: ByteArray) -> T?
+    ): T? {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            val remaining = (deadline - System.currentTimeMillis()).coerceAtLeast(100)
+            val resp = readNextDataFrame(remaining, onLog) ?: return null
+            val decoded = if (resp.opcode == MiWearProtocol.OP_ENCRYPTED) {
+                MiWearProtocol.aes128Ctr(keys.decKey, resp.payload)
+            } else {
+                resp.payload
+            }
+            val cmd = MiWearProtocol.parsePb(decoded)
+            val result = match(cmd, decoded)
+            if (result != null) return result
+        }
+        return null
+    }
+
     fun close() {
         autoAckEnabled = false
         readerThread?.interrupt()
@@ -136,15 +159,13 @@ internal class MiBandSppTransport {
                         break
                     }
                     if (n > 0) {
-                        val chunk = tmp.copyOf(n)
-                        val merged = ByteArrayOutputStream().apply {
-                            write(rxBuffer)
-                            write(chunk)
-                        }
-                        val (frames, tail) = MiWearProtocol.parseFrames(merged.toByteArray())
-                        rxBuffer = tail
+                        val merged = ByteArray(rxBuffer.size + n)
+                        System.arraycopy(rxBuffer, 0, merged, 0, rxBuffer.size)
+                        System.arraycopy(tmp, 0, merged, rxBuffer.size, n)
+                        val (frames, rawTail) = MiWearProtocol.parseFrames(merged)
+                        rxBuffer = capRxBuffer(rawTail)
                         if (frames.isEmpty()) {
-                            onLog("SPP RX raw (${n}B): ${MiWearProtocol.bytesToHex(chunk.take(24).toByteArray())}")
+                            onLog("SPP RX raw (${n}B): ${MiWearProtocol.bytesToHex(tmp.copyOf(minOf(n, 24)))}")
                         }
                         for (f in frames) {
                             if (f.type == MiWearProtocol.PKT_DATA && autoAckEnabled) {
@@ -167,5 +188,20 @@ internal class MiBandSppTransport {
             isDaemon = true
             start()
         }
+    }
+
+    private fun capRxBuffer(tail: ByteArray): ByteArray {
+        if (tail.size <= MAX_RX_BUFFER_BYTES) return tail
+        val magic = MiWearProtocol.MAGIC
+        for (i in tail.size - 2 downTo 0) {
+            if (tail[i] == magic[0] && tail[i + 1] == magic[1]) {
+                return tail.copyOfRange(i, tail.size)
+            }
+        }
+        return ByteArray(0)
+    }
+
+    private companion object {
+        const val MAX_RX_BUFFER_BYTES = 64 * 1024
     }
 }

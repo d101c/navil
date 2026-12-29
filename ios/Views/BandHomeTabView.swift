@@ -709,10 +709,14 @@ struct BandHomeTabView: View {
         .accessibilityAddTraits(active ? .isSelected : [])
     }
 
-    private var currentClock: String {
+    private static let clockFormatter: DateFormatter = {
         let df = DateFormatter()
         df.dateFormat = "HH:mm"
-        return df.string(from: Date())
+        return df
+    }()
+
+    private var currentClock: String {
+        Self.clockFormatter.string(from: Date())
     }
 
     private var telemetryLine: String {

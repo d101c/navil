@@ -34,7 +34,7 @@ Daftar temuan audit Clean Code, DRY, Scalability, Resilience, dan `antislop-code
 
 ### Verifikasi
 
-- [ ] **Compile & test iOS.** Perlu macOS: `xcodegen generate`, lalu `xcodebuild test -scheme Navil -destination 'platform=iOS Simulator,name=<simulator>'`. Target `NavilTests` (termasuk `MiWearProtocolTests.swift` dan `AlertAndPlacesTests.swift`) belum pernah dijalankan, dan CI belum menjalankan test.
+- [ ] **Compile & test iOS.** Perlu macOS: `xcodegen generate`, lalu `xcodebuild test -scheme Navil -destination 'platform=iOS Simulator,name=<simulator>'`. Target `NavilTests` (termasuk `MiWearProtocolTests.swift` dan `AlertAndPlacesTests.swift`) sudah dikonfigurasi di `build-ios.yml`, namun belum pernah dijalankan di macOS/CI.
 - [ ] **Uji di perangkat (Mi Band 9):** install RPK (Android & iOS), getar belokan (50 m sekali, <=30 m berulang), stream navigasi (termasuk dari tab lain dan layar terkunci), Free ride, preview peta, voice guidance TTS, saved places/multi-stop, universal watch alerts, dan perilaku saat Wi-Fi tanpa internet.
 
 ### Prioritas Menengah

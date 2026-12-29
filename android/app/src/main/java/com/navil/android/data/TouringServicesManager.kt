@@ -2,14 +2,11 @@ package com.navil.android.data
 
 import com.navil.android.model.GeoCoord
 import com.navil.android.service.HostCircuitBreaker
+import com.navil.android.util.GeoMath
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.Locale
-import kotlin.math.asin
-import kotlin.math.cos
 import kotlin.math.roundToInt
-import kotlin.math.sin
-import kotlin.math.sqrt
 
 enum class PoiCategory(val label: String, val overpassFilter: String) {
     FUEL("Fuel Station", """nwr["amenity"="fuel"]"""),
@@ -52,7 +49,6 @@ object TouringServicesManager {
     private const val COOLDOWN_MS = 60_000L
     private const val WEATHER_TIMEOUT_MS = 5_000
     private const val OVERPASS_TIMEOUT_MS = 8_000
-    private const val EARTH_RADIUS_M = 6_371_000.0
 
     private val breaker = HostCircuitBreaker(failureThreshold = 2, cooldownMs = COOLDOWN_MS)
 
@@ -188,14 +184,6 @@ object TouringServicesManager {
         else -> "Cloudy"
     }
 
-    internal fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
-        val dLat = Math.toRadians(lat2 - lat1)
-        val dLon = Math.toRadians(lon2 - lon1)
-        val rLat1 = Math.toRadians(lat1)
-        val rLat2 = Math.toRadians(lat2)
-        val a = sin(dLat / 2) * sin(dLat / 2) +
-            cos(rLat1) * cos(rLat2) * sin(dLon / 2) * sin(dLon / 2)
-        val c = 2 * asin(sqrt(a.coerceIn(0.0, 1.0)))
-        return EARTH_RADIUS_M * c
-    }
+    internal fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double =
+        GeoMath.haversineMeters(lat1, lon1, lat2, lon2)
 }

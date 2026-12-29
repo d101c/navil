@@ -4,7 +4,7 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:background="#0B1220"
+    android:background="@color/navil_report_bg"
     android:fitsSystemWindows="true">
 
     <!-- Top Header -->
@@ -45,7 +45,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="Drag preview to adjust 3D angle"
-                android:textColor="#94A3B8"
+                android:textColor="@color/navil_report_text_muted"
                 android:textSize="11sp" />
         </LinearLayout>
     </LinearLayout>
@@ -76,7 +76,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:background="#111827"
+        android:background="@color/navil_report_sheet"
         android:paddingHorizontal="16dp"
         android:paddingTop="14dp"
         android:paddingBottom="16dp">
@@ -85,7 +85,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="THEME"
-            android:textColor="#94A3B8"
+            android:textColor="@color/navil_report_text_muted"
             android:textSize="11sp"
             android:textStyle="bold" />
 
@@ -116,7 +116,7 @@
                 android:layout_marginStart="8dp"
                 android:gravity="center"
                 android:text="Photo + 3D"
-                android:textColor="#CBD5E1"
+                android:textColor="@color/navil_report_text_secondary"
                 android:textSize="12sp"
                 android:textStyle="bold"
                 android:background="@drawable/bg_pill_dark" />
@@ -129,7 +129,7 @@
                 android:layout_marginStart="8dp"
                 android:gravity="center"
                 android:text="Neon Grid"
-                android:textColor="#CBD5E1"
+                android:textColor="@color/navil_report_text_secondary"
                 android:textSize="12sp"
                 android:textStyle="bold"
                 android:background="@drawable/bg_pill_dark" />
@@ -186,7 +186,7 @@
             android:layout_marginTop="10dp"
             android:gravity="center"
             android:text="Choose Background Photo"
-            android:textColor="#E2E8F0"
+            android:textColor="@color/navil_report_text_bright"
             android:textSize="13sp"
             android:textStyle="bold"
             android:background="@drawable/bg_report_card" />

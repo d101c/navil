@@ -1,20 +1,19 @@
-# BandNav — Mi Band 9 (Xiaomi Vela Quick App)
+# Navil — Mi Band 9 (Xiaomi Vela Quick App)
 
-Skeleton Quick App (`.rpk`) for Xiaomi Smart Band 9 (`192x490`).
+Xiaomi Vela Quick App (`.rpk`) for Xiaomi Smart Band 9 (`192x490`).
 
-## Message Contract (from iPhone)
+## Message Contract (`system.interconnect`)
 
-- Text HUD packet:
-  ```json
-  { "type": "nav", "speed": 25, "distance": "50 m", "street": "Jl. Simpang Pahlawan 2", "vibrate": true }
-  ```
-- Live raster frame packet:
-  ```json
-  { "type": "frame", "src": "<local-cached-image-path>" }
-  ```
+- `nav` / `vec`: Turn-by-turn HUD update (`speed`, `unit`, `overspeed`, `distance`, `street`, `maneuver`, `roundaboutExit`, `nextManeuver`, `nextDistance`, `arrowsOnly`, `orientation`, `offRoute`, `progress`, `statusText`, `ttsMuted`, `phoneBat`, `gpsOk`, `sleep`, `vibrate`).
+- `jb` / `jc`: Chunked base64 JPEG map transfer (`jb`: `{ type, id, n }`, `jc`: `{ type, id, i, d }`).
+- `idle`: Return band HUD to standby screen (optional `phoneBat`, `gpsOk`).
+- `call`: Incoming call overlay (`state: "ringing" | "end"`, `caller`, `app`).
+- `cmd` (band -> phone): `{ type: "cmd", action: "cycle_zoom" | "toggle_north_up" | "toggle_arrows_only" | "toggle_tts_mute" | "skip_waypoint" | "stop_nav" }`.
 
-## Next Steps
+## Build & Tools
 
-1. Add app icon at `src/common/icon.png`.
-2. Build `.rpk` using Xiaomi Vela Quick App IDE (`aiot-ide`) / CLI.
-3. Sideload onto Mi Band 9 and pair message channel with the iOS app.
+```bash
+npm run sprites          # Regenerate 66 RGBA sprites via tools/generate_band_sprites.py
+npm run build            # Build debug RPK to dist/
+npm run check-rpk-parity # Verify android/ and ios/ bundled navil.rpk match
+```

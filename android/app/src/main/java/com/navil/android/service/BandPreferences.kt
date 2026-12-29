@@ -2,6 +2,7 @@ package com.navil.android.service
 
 import android.content.Context
 import androidx.appcompat.app.AppCompatDelegate
+import com.navil.android.BandConstants
 import com.navil.android.model.TravelMode
 
 class BandPreferences(context: Context) {
@@ -64,8 +65,11 @@ class BandPreferences(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_IMPERIAL_UNITS, value).apply()
 
     var bandMapZoom: Int
-        get() = prefs.getInt(KEY_BAND_MAP_ZOOM, 17).coerceIn(16, 18)
-        set(value) = prefs.edit().putInt(KEY_BAND_MAP_ZOOM, value.coerceIn(16, 18)).apply()
+        get() = prefs.getInt(KEY_BAND_MAP_ZOOM, BandConstants.BAND_MAP_ZOOM_DEFAULT)
+            .coerceIn(BandConstants.BAND_MAP_ZOOM_MIN, BandConstants.BAND_MAP_ZOOM_MAX)
+        set(value) = prefs.edit()
+            .putInt(KEY_BAND_MAP_ZOOM, value.coerceIn(BandConstants.BAND_MAP_ZOOM_MIN, BandConstants.BAND_MAP_ZOOM_MAX))
+            .apply()
 
     var arrowsOnly: Boolean
         get() = prefs.getBoolean(KEY_ARROWS_ONLY, false)
@@ -76,11 +80,11 @@ class BandPreferences(context: Context) {
         set(value) = prefs.edit().putInt(KEY_SPEED_LIMIT_MODE, value).apply()
 
     var vibrateShortMeters: Int
-        get() = prefs.getInt(KEY_VIBRATE_SHORT_M, 50).coerceIn(20, 150)
+        get() = prefs.getInt(KEY_VIBRATE_SHORT_M, BandConstants.VIBRATE_SHORT_METERS.toInt()).coerceIn(20, 150)
         set(value) = prefs.edit().putInt(KEY_VIBRATE_SHORT_M, value.coerceIn(20, 150)).apply()
 
     var vibrateLongMeters: Int
-        get() = prefs.getInt(KEY_VIBRATE_LONG_M, 30).coerceIn(10, 80)
+        get() = prefs.getInt(KEY_VIBRATE_LONG_M, BandConstants.VIBRATE_LONG_METERS.toInt()).coerceIn(10, 80)
         set(value) = prefs.edit().putInt(KEY_VIBRATE_LONG_M, value.coerceIn(10, 80)).apply()
 
     var directionalVibration: Boolean

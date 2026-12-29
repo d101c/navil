@@ -272,9 +272,10 @@ final class NavigationEngine: NSObject, ObservableObject {
 
     func startSimulation() {
         endSimulation()
-        let isDemo = activeRoute.map { $0.polyline.pointCount < 2 } ?? true
-        let route = isDemo ? Self.demoRoute(from: userLocation?.coordinate
-            ?? CLLocationCoordinate2D(latitude: -6.9175, longitude: 107.6191)) : activeRoute!
+        let existingRoute = activeRoute.flatMap { $0.polyline.pointCount >= 2 ? $0 : nil }
+        let isDemo = existingRoute == nil
+        let route = existingRoute ?? Self.demoRoute(from: userLocation?.coordinate
+            ?? CLLocationCoordinate2D(latitude: -6.9175, longitude: 107.6191))
         let points = (0..<route.polyline.pointCount).map { route.polyline.points()[$0].coordinate }
 
         activeRoute = route
@@ -347,12 +348,7 @@ final class NavigationEngine: NSObject, ObservableObject {
     }
 
     private static func bearing(from: CLLocationCoordinate2D, to: CLLocationCoordinate2D) -> CLLocationDirection {
-        let lat1 = from.latitude * .pi / 180
-        let lat2 = to.latitude * .pi / 180
-        let dLon = (to.longitude - from.longitude) * .pi / 180
-        let y = sin(dLon) * cos(lat2)
-        let x = cos(lat1) * sin(lat2) - sin(lat1) * cos(lat2) * cos(dLon)
-        return (atan2(y, x) * 180 / .pi + 360).truncatingRemainder(dividingBy: 360)
+        GeoMath.bearingDegrees(from: from, to: to)
     }
 
     private static func demoRoute(from origin: CLLocationCoordinate2D) -> NavRoute {
@@ -645,7 +641,7 @@ final class NavigationEngine: NSObject, ObservableObject {
         let count = polyline.pointCount
         guard count > 0 else { return .infinity }
         let pts = polyline.points()
-        let earthRadius = 6_371_000.0
+        let earthRadius = GeoMath.earthRadiusMeters
         let cosLat = cos(point.latitude * .pi / 180.0)
 
         if count == 1 {
@@ -686,53 +682,53 @@ extension NavigationEngine: CLLocationManagerDelegate {
 
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let latest = locations.last else { return }
-        Self.runOnMain { [self] in
-            guard !isSimulating else { return }
-            userLocation = latest
-            if errorMessage?.hasPrefix("GPS error") == true
-                || errorMessage?.hasPrefix("Location permission") == true
-                || errorMessage?.hasPrefix("GPS location") == true {
-                errorMessage = nil
+        Self.runOnMain { [weak self] in
+            guard let self, !self.isSimulating else { return }
+            self.userLocation = latest
+            if self.errorMessage?.hasPrefix("GPS error") == true
+                || self.errorMessage?.hasPrefix("Location permission") == true
+                || self.errorMessage?.hasPrefix("GPS location") == true {
+                self.errorMessage = nil
             }
             let rawSpeed = max(0, latest.speed)
-            currentSpeedMs = rawSpeed
-            speedKmh = Int((rawSpeed * 3.6).rounded())
+            self.currentSpeedMs = rawSpeed
+            self.speedKmh = Int((rawSpeed * 3.6).rounded())
 
-            if latest.course >= 0 && rawSpeed >= NavilConstants.compassMaxSpeedMs && !travelMode.isOnFoot {
-                lastGpsCourse = latest.course
-                hasCourse = true
-                headingDegrees = northUpLocked ? 0 : latest.course
+            if latest.course >= 0 && rawSpeed >= NavilConstants.compassMaxSpeedMs && !self.travelMode.isOnFoot {
+                self.lastGpsCourse = latest.course
+                self.hasCourse = true
+                self.headingDegrees = self.northUpLocked ? 0 : latest.course
             } else {
-                refreshEffectiveHeading()
+                self.refreshEffectiveHeading()
             }
 
-            if isNavigating {
-                updateCurrentStep()
-                maybeReroute(from: latest)
+            if self.isNavigating {
+                self.updateCurrentStep()
+                self.maybeReroute(from: latest)
             }
-            onStateChange?()
+            self.onStateChange?()
         }
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateHeading newHeading: CLHeading) {
         let raw = newHeading.trueHeading >= 0 ? newHeading.trueHeading : newHeading.magneticHeading
         guard raw >= 0 else { return }
-        Self.runOnMain { [self] in
-            guard !isSimulating else { return }
-            if let current = smoothedCompassHeading {
-                smoothedCompassHeading = CompassMath.smoothAzimuthDegrees(current: current, target: raw)
+        Self.runOnMain { [weak self] in
+            guard let self, !self.isSimulating else { return }
+            if let current = self.smoothedCompassHeading {
+                self.smoothedCompassHeading = CompassMath.smoothAzimuthDegrees(current: current, target: raw)
             } else {
-                smoothedCompassHeading = raw
+                self.smoothedCompassHeading = raw
             }
 
-            let prevHeading = headingDegrees
-            if northUpLocked {
-                headingDegrees = 0
-            } else if currentSpeedMs < NavilConstants.compassMaxSpeedMs || travelMode.isOnFoot || !hasCourse {
-                headingDegrees = smoothedCompassHeading ?? raw
+            let prevHeading = self.headingDegrees
+            if self.northUpLocked {
+                self.headingDegrees = 0
+            } else if self.currentSpeedMs < NavilConstants.compassMaxSpeedMs || self.travelMode.isOnFoot || !self.hasCourse {
+                self.headingDegrees = self.smoothedCompassHeading ?? raw
             }
-            if headingDegrees != prevHeading {
-                onStateChange?()
+            if self.headingDegrees != prevHeading {
+                self.onStateChange?()
             }
         }
     }

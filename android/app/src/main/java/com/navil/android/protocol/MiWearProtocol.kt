@@ -174,21 +174,25 @@ object MiWearProtocol {
             when (wire) {
                 0 -> {
                     val (v, n) = readVarint(data, i)
+                    if (n == i) break
                     i = n
                     varints.getOrPut(field) { mutableListOf() }.add(v)
                 }
                 1 -> {
+                    if (i + 8 > data.size) break
                     bytesMap.getOrPut(field) { mutableListOf() }.add(data.copyOfRange(i, i + 8))
                     i += 8
                 }
                 2 -> {
                     val (len, n) = readVarint(data, i)
+                    if (n == i || len < 0L || len > (data.size - n).toLong()) break
                     i = n
-                    val end = (i + len.toInt()).coerceAtMost(data.size)
+                    val end = i + len.toInt()
                     bytesMap.getOrPut(field) { mutableListOf() }.add(data.copyOfRange(i, end))
                     i = end
                 }
                 5 -> {
+                    if (i + 4 > data.size) break
                     bytesMap.getOrPut(field) { mutableListOf() }.add(data.copyOfRange(i, i + 4))
                     i += 4
                 }

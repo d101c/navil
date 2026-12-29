@@ -24,6 +24,7 @@ class BandSetupFragment : Fragment() {
     private val app get() = requireActivity().application as BandNavApplication
     private var validatedKeyHex: String? = null
     private var validatedMac: String? = null
+    private var lastDeviceKey: List<Triple<String, String, Int>> = emptyList()
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -213,35 +214,38 @@ class BandSetupFragment : Fragment() {
             ""
         }
 
-        binding.deviceContainer.removeAllViews()
-        state.discoveredDevices.forEach { device ->
-            val tag = if (device.isLikelyXiaomi) "[Xiaomi] " else ""
-            val btn = Button(requireContext()).apply {
-                isAllCaps = false
-                text = "$tag${device.name} (${device.rssi} dBm)\n${device.address}"
-                setOnClickListener {
-                    validatedMac = device.address
-                    app.preferences.macAddress = device.address
-                    app.preferences.deviceName = device.name
-                    app.bleManager.connect(device.address)
+        val deviceKey = state.discoveredDevices.map { Triple(it.address, it.name, it.rssi) }
+        if (deviceKey != lastDeviceKey) {
+            lastDeviceKey = deviceKey
+            val ctx = context ?: return
+            binding.deviceContainer.removeAllViews()
+            state.discoveredDevices.forEach { device ->
+                val tag = if (device.isLikelyXiaomi) "[Xiaomi] " else ""
+                val btn = Button(ctx).apply {
+                    isAllCaps = false
+                    text = "$tag${device.name} (${device.rssi} dBm)\n${device.address}"
+                    setOnClickListener {
+                        validatedMac = device.address
+                        app.preferences.macAddress = device.address
+                        app.preferences.deviceName = device.name
+                        app.bleManager.connect(device.address)
+                    }
                 }
+                binding.deviceContainer.addView(btn)
             }
-            binding.deviceContainer.addView(btn)
         }
     }
 
     private fun installBundledRpk() {
-        val ble = app.bleManager
-        val spp = app.sppClient
-        val prefs = app.preferences
+        val currentApp = app
         binding.installRpkButton.isEnabled = false
         viewLifecycleOwner.lifecycleScope.launch {
-            val report = spp.installBundledRpk(prefs) { msg -> ble.logExternal(msg) }
-            ble.logExternal(report.details)
+            val report = currentApp.installBundledRpkWithLog()
+            val ctx = context ?: return@launch
             _binding?.let { b ->
                 b.installRpkButton.isEnabled = true
                 val colorRes = if (report.authenticated) R.color.navil_teal else R.color.navil_danger_text
-                b.keyStatusText.setTextColor(ContextCompat.getColor(requireContext(), colorRes))
+                b.keyStatusText.setTextColor(ContextCompat.getColor(ctx, colorRes))
                 b.keyStatusText.text = report.details
             }
         }
@@ -249,6 +253,7 @@ class BandSetupFragment : Fragment() {
 
     override fun onDestroyView() {
         super.onDestroyView()
+        lastDeviceKey = emptyList()
         _binding = null
     }
 }

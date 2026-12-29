@@ -54,6 +54,8 @@ class NavigationFragment : Fragment() {
 
     private val app get() = requireActivity().application as BandNavApplication
     private var currentPlaces: List<PlaceResult> = emptyList()
+    private var lastSearchLabels: List<String> = emptyList()
+    private var lastRouteGeometry: List<GeoCoord> = emptyList()
     private var routeOverlay: Polyline? = null
     private var markersOverlay: RouteMarkersOverlay? = null
     private var centeredOnce = false
@@ -236,6 +238,7 @@ class NavigationFragment : Fragment() {
                 }
                 launch {
                     spp.statusText.collect { _ ->
+                        val ctx = context ?: return@collect
                         _binding?.let { b ->
                             val connected = spp.isAuthenticated
                             b.bandPill.text = if (connected) "Band connected" else "Band offline"
@@ -243,7 +246,6 @@ class NavigationFragment : Fragment() {
                                 if (connected) R.drawable.bg_pill_teal
                                 else R.drawable.bg_pill_outline
                             )
-                            val ctx = requireContext()
                             b.bandPill.setTextColor(
                                 ContextCompat.getColor(
                                     ctx,
@@ -261,13 +263,18 @@ class NavigationFragment : Fragment() {
         currentPlaces = state.searchResults
         if (state.searchResults.isNotEmpty()) {
             val labels = state.searchResults.map { "${it.name}\n${it.subtitle}" }
-            binding.resultsList.adapter = ArrayAdapter(
-                requireContext(),
-                android.R.layout.simple_list_item_1,
-                labels
-            )
+            if (labels != lastSearchLabels) {
+                lastSearchLabels = labels
+                val ctx = context ?: return
+                binding.resultsList.adapter = ArrayAdapter(
+                    ctx,
+                    android.R.layout.simple_list_item_1,
+                    labels
+                )
+            }
             binding.resultsList.visibility = View.VISIBLE
         } else {
+            lastSearchLabels = emptyList()
             binding.resultsList.visibility = View.GONE
         }
 
@@ -516,6 +523,7 @@ class NavigationFragment : Fragment() {
 
     private fun renderSavedPlaces(saved: SavedPlacesModel, state: NavUiState) {
         val b = _binding ?: return
+        val ctx = context ?: return
         b.homeChip.text = if (saved.home != null) "Home ✓" else "Home"
         b.workChip.text = if (saved.work != null) "Work ✓" else "Work"
         b.favoritesChip.text = if (saved.favorites.isNotEmpty()) {
@@ -531,7 +539,6 @@ class NavigationFragment : Fragment() {
             b.savePlaceButton.setBackgroundResource(
                 if (isFav) R.drawable.bg_pill_teal else R.drawable.bg_pill_outline
             )
-            val ctx = requireContext()
             b.savePlaceButton.setTextColor(
                 ContextCompat.getColor(ctx, if (isFav) R.color.navil_on_teal else R.color.navil_ink)
             )
@@ -542,6 +549,7 @@ class NavigationFragment : Fragment() {
 
     private fun renderViaStops(state: NavUiState) {
         val b = _binding ?: return
+        val ctx = context ?: return
         val container = b.viaStopsContainer
         container.removeAllViews()
         if (state.viaPoints.isEmpty()) {
@@ -553,9 +561,9 @@ class NavigationFragment : Fragment() {
         val padH = (10 * density).toInt()
         val padV = (5 * density).toInt()
         val gap = (6 * density).toInt()
-        val ink = ContextCompat.getColor(requireContext(), R.color.navil_ink)
+        val ink = ContextCompat.getColor(ctx, R.color.navil_ink)
         state.viaPoints.forEachIndexed { index, stop ->
-            val chip = TextView(requireContext()).apply {
+            val chip = TextView(ctx).apply {
                 text = "Stop ${index + 1} · ${stop.name} ×"
                 textSize = 11f
                 setTextColor(ink)
@@ -578,21 +586,27 @@ class NavigationFragment : Fragment() {
     }
 
     private fun updateRouteOverlay(state: NavUiState) {
+        val ctx = context ?: return
         val overlays = binding.mapView.overlays
-        listOfNotNull(routeOverlay, markersOverlay).forEach { overlays.remove(it) }
-
         val geometry = state.activeRoute?.geometry.orEmpty()
-        routeOverlay = geometry.takeIf { it.size > 1 }?.let { points ->
-            Polyline().apply {
-                setPoints(points.map { GeoPoint(it.latitude, it.longitude) })
-                outlinePaint.color = ContextCompat.getColor(requireContext(), R.color.navil_teal)
-                outlinePaint.strokeWidth = 8f * markerScale
-                outlinePaint.strokeCap = Paint.Cap.ROUND
-                outlinePaint.strokeJoin = Paint.Join.ROUND
-            }.also { overlays.add(it) }
+        if (geometry != lastRouteGeometry) {
+            lastRouteGeometry = geometry
+            routeOverlay?.let { overlays.remove(it) }
+            routeOverlay = geometry.takeIf { it.size > 1 }?.let { points ->
+                Polyline().apply {
+                    setPoints(points.map { GeoPoint(it.latitude, it.longitude) })
+                    outlinePaint.color = ContextCompat.getColor(ctx, R.color.navil_teal)
+                    outlinePaint.strokeWidth = 8f * markerScale
+                    outlinePaint.strokeCap = Paint.Cap.ROUND
+                    outlinePaint.strokeJoin = Paint.Join.ROUND
+                }.also { overlays.add(0, it) }
+            }
         }
-        markersOverlay = RouteMarkersOverlay(geometry, state.location, state.headingDegrees, markerScale)
-            .also { overlays.add(it) }
+        val marker = markersOverlay ?: RouteMarkersOverlay(scale = markerScale).also {
+            markersOverlay = it
+            overlays.add(it)
+        }
+        marker.update(geometry, state.location, state.headingDegrees)
         binding.mapView.invalidate()
     }
 
@@ -687,24 +701,41 @@ class NavigationFragment : Fragment() {
     }
 
     private fun shareTripGpx(record: TripRecord) {
-        val ctx = requireContext()
+        val ctx = context ?: return
         val gpx = TripRecorder.exportPointsToGpx(record.points, record.title)
         if (gpx == null) {
             Toast.makeText(ctx, "No track points to export", Toast.LENGTH_SHORT).show()
             return
         }
         val safeName = record.id.replace(Regex("[^a-zA-Z0-9_-]"), "_")
-        val dir = File(ctx.cacheDir, "shared_gpx").apply { mkdirs() }
-        val file = File(dir, "$safeName.gpx")
-        file.writeText(gpx, Charsets.UTF_8)
-        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
-        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-            type = "application/gpx+xml"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, "${record.title}.gpx")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val appContext = ctx.applicationContext
+        val cacheDir = appContext.cacheDir
+        val authority = "${appContext.packageName}.fileprovider"
+        viewLifecycleOwner.lifecycleScope.launch {
+            val uri = withContext(Dispatchers.IO) {
+                try {
+                    val dir = File(cacheDir, "shared_gpx").apply { mkdirs() }
+                    dir.listFiles()?.forEach { old -> old.delete() }
+                    val file = File(dir, "$safeName.gpx")
+                    file.writeText(gpx, Charsets.UTF_8)
+                    FileProvider.getUriForFile(appContext, authority, file)
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            val liveCtx = context ?: return@launch
+            if (uri == null) {
+                Toast.makeText(liveCtx, "Failed to export GPX file", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/gpx+xml"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, "${record.title}.gpx")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(shareIntent, "Share GPX"))
         }
-        startActivity(Intent.createChooser(shareIntent, "Share GPX"))
     }
 
     private fun showBandPreviewSheet() {
@@ -732,10 +763,10 @@ class NavigationFragment : Fragment() {
         suspend fun sendArrow(vibrate: Boolean) {
             val s = navRepo.state.value
             val report = spp.sendNavVector(
-                speedKmh = if (s.speedKmh > 0) s.speedKmh else 42,
-                distance = s.currentStep?.formattedDistance() ?: "50 m",
-                street = s.currentStep?.streetName ?: "Jl. Simpang Pahlawan 2",
-                maneuver = s.currentStep?.maneuver?.name ?: "TURN_RIGHT",
+                speedKmh = s.speedKmh.coerceAtLeast(0),
+                distance = s.currentStep?.formattedDistance() ?: "--",
+                street = s.currentStep?.streetName ?: "--",
+                maneuver = s.currentStep?.maneuver?.name ?: TurnManeuver.STRAIGHT.name,
                 vibrate = vibrate,
                 orientation = prefs.bandOrientation,
                 onLog = { msg -> ble.logExternal(msg) }
@@ -764,7 +795,7 @@ class NavigationFragment : Fragment() {
 
         sheetBinding.sendFrameButton.setOnClickListener {
             if (spp.isAuthenticated) {
-                viewLifecycleOwner.lifecycleScope.launch { sendArrow(vibrate = true) }
+                app.appScope.launch { sendArrow(vibrate = true) }
             } else {
                 lastFrame?.let { ble.sendFramePreview(it.jpegBytes) }
             }
@@ -772,7 +803,7 @@ class NavigationFragment : Fragment() {
         }
 
         sheetBinding.sendMapImageButton.setOnClickListener {
-            viewLifecycleOwner.lifecycleScope.launch {
+            app.appScope.launch {
                 val conn = spp.ensureConnected(prefs = prefs) { msg -> ble.logExternal(msg) }
                 if (!conn.authenticated) {
                     ble.logExternal(conn.details)
@@ -802,6 +833,11 @@ class NavigationFragment : Fragment() {
     }
 
     override fun onDestroyView() {
+        binding.mapView.onDetach()
+        routeOverlay = null
+        markersOverlay = null
+        lastRouteGeometry = emptyList()
+        lastSearchLabels = emptyList()
         super.onDestroyView()
         _binding = null
     }

@@ -1,5 +1,6 @@
 package com.navil.android.data
 
+import com.navil.android.BuildConfig
 import com.navil.android.model.GeoCoord
 import com.navil.android.model.PlaceResult
 import kotlinx.coroutines.Dispatchers
@@ -11,7 +12,7 @@ import java.net.URL
 import java.net.URLEncoder
 
 internal object HttpJsonClient {
-    const val USER_AGENT = "Navil-Android/0.9.31 (com.navil.android)"
+    const val USER_AGENT = "Navil-Android/${BuildConfig.VERSION_NAME} (com.navil.android)"
 
     fun get(urlString: String, timeoutMs: Int = 10_000): String {
         val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
@@ -36,12 +37,8 @@ internal object HttpJsonClient {
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
             setRequestProperty("Accept", "application/json")
         }
-        return try {
-            conn.outputStream.use { it.write(payload) }
-            readResponse(conn)
-        } finally {
-            conn.disconnect()
-        }
+        conn.outputStream.use { it.write(payload) }
+        return readResponse(conn)
     }
 
     private fun readResponse(conn: HttpURLConnection): String = try {
