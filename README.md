@@ -61,7 +61,7 @@ flowchart LR
 
 ## Fitur
 
-- **HUD 2 segmen (Portrait & Landscape):** panah belokan besar dengan background dark map heading-up (`192x208` JPEG, cap `2 KB`), kecepatan (`km/h` / `mph`), jarak, jam, dan tampilan **Standby** waktu belum ada rute aktif. Mode Landscape memakai layout cockpit 2 kolom (`panah + badge exit bundaran / jarak` | `speed / jam`) tanpa ikon baterai, **66 sprite PNG RGBA** dengan kerning rapat (`tools/generate_band_sprites.py`), dan **progress ring 4 milestone** mengelilingi bezel pill (`#2dd4bf` → `#38bdf8` → `#fbbf24` → `#34d399`; merah saat overspeed, amber saat off-route).
+- **HUD 2 segmen (Portrait & Landscape):** panah belokan besar dengan background dark map heading-up (`192x208` JPEG, cap `2 KB`), kecepatan (`km/h` / `mph`), jarak, nama jalan, next-turn pill, jam, ETA, menu cepat (`Mute` / `Skip` / `Stop`), dan tampilan **Standby** waktu belum ada rute aktif. Mode Landscape memakai layout cockpit 2 kolom (`panah + badge exit bundaran / jarak` | `speed / jam`) tanpa ikon baterai, **66 sprite PNG RGBA** dengan kerning rapat (`tools/generate_band_sprites.py`), dan **progress rail 4 milestone** (`#2dd4bf` → `#38bdf8` → `#fbbf24` → `#34d399`; merah saat overspeed, amber saat off-route).
 - **Streaming low-latency:** wakeup event-driven di iOS (`Async`/`CheckedContinuation`, `activityType` sesuai mode, delta `vec` JSON untuk muat 1 BLE write, priority queue `vec`/`call` di atas chunk `jc`), pelepasan `streamMutex` antar chunk di Android SPP, keepalive `status=1` tiap `20 s`, mid-frame abort upload peta basi, cache kualitas JPEG, skip peta identik, cooldown min-gap `1 s` untuk refresh non-belokan, serta rotating filename (`m_<ts>_<id>.jpg`) dengan cleanup tertunda + watchdog `8 s` di band.
 - **Install / Update RPK sekali tap:** file `navil.rpk` terbaru sudah langsung dibundle di dalam app Android (`assets/navil.rpk`) dan iOS (`Resources/navil.rpk`), jadi tidak perlu pilih file manual lagi.
 - **Getar 2 tahap sebelum belok:** band getar pendek waktu jarak `<= 50 m`, lalu getar panjang waktu `<= 30 m` (sekali di tiap belokan).
@@ -77,6 +77,8 @@ flowchart LR
 - **Saved Places & Recents:** simpan Home, Work, dan Favorites satu tap, plus 8 tujuan terakhir otomatis.
 - **Multi-stop touring (`viaPoints`):** tambah atau hapus titik singgah saat rute aktif; rute otomatis dihitung ulang.
 - **Universal Watch Alerts pure-ASCII (opsional, Android):** kirim notifikasi turn-by-turn berformat ASCII murni ke smartwatch lain tanpa glyph rusak.
+- **Trip Report & Share Studio 3D (Android):** riwayat perjalanan lengkap dengan ekspor GPX 1.1, grafik elevasi/kecepatan interaktif, preview terrain 3D, dan render kartu share `1080×1920` di background thread.
+- **Watchface builder:** source layout & aset watchface `navil-json.face` di folder `watchface/` (`make_face.py` dengan fallback font lintas distro & opsi `--font`).
 
 ## Data & Layanan Publik
 
@@ -97,7 +99,7 @@ Kalau Navil akan disebarkan ke banyak pengguna, hubungi pengelola server atau pa
 
 ```bash
 cd android
-gradle assembleDebug
+gradle testDebugUnitTest assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
@@ -157,17 +159,21 @@ Hasilnya ada di `band-app/dist/com.bandnav.band.debug.0.9.33.rpk`. Copy ke `andr
 | `android/.../service/GoogleMapsNotificationListener.kt` | Pembaca arah belokan & jarak langsung dari notifikasi navigasi Google Maps |
 | `android/.../service/MapFrameRenderer.kt` | Renderer dark map heading-up untuk segmen atas Mi Band 9 |
 | `android/.../data/` | Klien pencarian tempat (Photon, Nominatim) dan routing (Valhalla, OSRM) tanpa API key |
-| `android/.../ui/` | UI Android (`BandHomeFragment`, `NavigationFragment`, `BandSetupFragment`, `MainActivity`) |
+| `android/.../util/` | Helper bersama (`GeoMath.kt`, `GpxXmlWriter.kt`) untuk kalkulasi jarak/bearing/proyeksi dan ekspor GPX |
+| `android/.../ui/` | UI Android (`BandHomeFragment`, `NavigationFragment`, `BandSetupFragment`, `TripReportActivity`, `ShareStudio3DActivity`, `Trip3DTerrainView`, `TripInteractiveChartView`, `BandRpkInstallHelper`, `MainActivity`) |
 | `band-app/` | Xiaomi Vela Quick App (`v0.9.33`, package `com.bandnav.band`, 66 sprite RGBA & panah landscape di `src/common/`) |
-| `ios/` dan `project.yml` | Aplikasi iOS 18 (SwiftUI, XcodeGen, BLE V2 `005E` / `005F`, installer RPK via Mass channel) |
-| `.github/workflows/build-ios.yml` | Workflow GitHub Actions buat build unsigned `.ipa` (manual atau via tag `v*`) |
+| `ios/`, `iosShare/`, `iosTests/`, `project.yml` | Aplikasi iOS 18 (SwiftUI, XcodeGen, BLE V2 `005E` / `005F`, share extension, unit tests, `GeoMath.swift`) |
+| `watchface/` | Generator XML watchface (`make_face.py`) & `navil-json.face` |
+| `tools/generate_band_sprites.py` | Generator 66 sprite RGBA & `band-app/sprite_metrics.json` (validasi font sebelum overwrite) |
+| `.github/workflows/` | CI PR/push (`ci.yml`: `py_compile`, parity `.rpk`, Android build/tests, `band-app` build) & `build-ios.yml` (`NavilTests` + unsigned `.ipa`) |
 
 > Jangan ganti nilai `package` (`com.bandnav.band`) di `band-app/src/manifest.json` supaya update RPK tetap menimpa app yang sama di band.
 
 ## Keamanan
 
-- `authKey` / `encryptKey` cuma disimpan lokal di HP (`SharedPreferences` `MODE_PRIVATE` di Android, security-scoped bookmark / UserDefaults lokal di iOS) dan tidak pernah dikirim ke server mana pun.
-- Jangan pernah commit `authKey`, `local.properties`, file `.apk`, atau folder `tools/` ke repo.
+- `authKey` / `encryptKey` cuma disimpan lokal di HP (`SharedPreferences` `MODE_PRIVATE` di Android; **iOS Keychain** `kSecClassGenericPassword` + security-scoped bookmark di iOS) dan tidak pernah dikirim ke server mana pun.
+- Enkripsi `AES-128-CTR` di iOS fail-closed (tidak pernah fallback ke plaintext) dan verifikasi HMAC memakai perbandingan constant-time.
+- Jangan pernah commit `authKey`, `local.properties`, file `.apk`, `tools/.venv/`, atau `tools/token_extractor.py` ke repo.
 
 ---
 
