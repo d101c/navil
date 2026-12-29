@@ -41,19 +41,19 @@ def date_row(screen, preview, images, color):
         for index, label in labels:
             glyph(label, 20, color, width, 26).save(images / f'{name}_{index}.png')
             entries.append(f'({index}):{name}_{index}.png')
-        ET.SubElement(screen, 'Widget', Shape='31', Name=name, X=str(x), Y='122', Width=str(width),
+        ET.SubElement(screen, 'Widget', Shape='31', Name=name, X=str(x), Y='112', Width=str(width),
                       Height='26', BitmapList='|'.join(entries), Index_Src=source, **common)
-        preview.alpha_composite(glyph(demo, 20, color, width, 26), (x, 122))
+        preview.alpha_composite(glyph(demo, 20, color, width, 26), (x, 112))
 
     image_list('weekday', WEEKDAY, [(i, f'{d},') for i, d in enumerate(DAYS)], 32, 48, 'WED,')
     names = [f'day_{i}.png' for i in range(11)]
     for filename, c in zip(names, '0123456789-'):
         glyph(c, 20, color, 13, 26).save(images / filename)
-    ET.SubElement(screen, 'Widget', Shape='32', Name='day', X='90', Y='122', Width='26', Height='26',
+    ET.SubElement(screen, 'Widget', Shape='32', Name='day', X='90', Y='112', Width='26', Height='26',
                   BitmapList='|'.join(names), Value_Src=DAY, Digits='2', Alignment='0',
                   Blanking='0', Spacing='0', **common)
     for i, c in enumerate('23'):
-        preview.alpha_composite(glyph(c, 20, color, 13, 26), (90 + i * 13, 122))
+        preview.alpha_composite(glyph(c, 20, color, 13, 26), (90 + i * 13, 112))
     image_list('month', MONTH, list(enumerate(MONTHS, 1)), 124, 36, 'DES')
 
 
@@ -71,19 +71,19 @@ def main():
 
     draw.ellipse((92, 58, 100, 66), fill=RED)          # top colon dot
     draw.ellipse((92, 84, 100, 92), fill=BLUE)
-    text(8, 164, [('root@miband9', GREEN), (' : ', WHITE), ('~', BLUE), ('$', WHITE)], 16, 'Bold')
-    text(8, 184, [('node stats.js', WHITE)], 16, 'Bold')
-    text(10, 208, [('{', WHITE)], 18)
-    text(16, 226, [('// private info,', GREY)], 13, 'Regular')
-    text(16, 240, [('// do NOT share', GREY)], 13, 'Regular')
-    text(8, 264, [('"', CYAN), ('stats', GREEN), ('"', CYAN), (': ', WHITE), ('{', WHITE)], 16)
-    for y, key in ((287, 'heart'), (310, 'steps'), (333, 'calorie'), (356, 'stand')):
+    text(8, 188, [('root@miband9', GREEN), (' : ', WHITE), ('~', BLUE), ('$', WHITE)], 16, 'Bold')
+    text(8, 207, [('node stats.js', WHITE)], 16, 'Bold')
+    text(10, 228, [('{', WHITE)], 18)
+    text(16, 244, [('// private info,', GREY)], 13, 'Regular')
+    text(16, 257, [('// do NOT share', GREY)], 13, 'Regular')
+    text(8, 278, [('"', CYAN), ('stats', GREEN), ('"', CYAN), (': ', WHITE), ('{', WHITE)], 16)
+    for y, key in ((299, 'heart'), (320, 'steps'), (341, 'calorie'), (362, 'stand')):
         text(18, y, [('"', CYAN), (key, GREEN), ('"', CYAN), (':', WHITE)], 16)
-    for y in (287, 310, 333):
+    for y in (299, 320, 341):
         text(178, y, [(',', WHITE)], 16)
-    text(8, 379, [('},', WHITE)], 16)
-    text(8, 402, [('"', CYAN), ('batt', GREEN), ('"', CYAN), (':', WHITE)], 16)
-    text(10, 424, [('}', WHITE)], 18)
+    text(8, 383, [('},', WHITE)], 16)
+    text(8, 404, [('"', CYAN), ('batt', GREEN), ('"', CYAN), (':', WHITE)], 16)
+    text(10, 428, [('}', WHITE)], 18)
     bg.save(images / 'background.png')
 
     root = ET.Element('FaceProject', DeviceType='366', Id='920260001')
@@ -101,7 +101,7 @@ def main():
         return names, frames
 
     large = digit_set('time', 60, BLUE, 38, 60)
-    value = digit_set('value', 17, ORANGE, 11, 20)
+    value = digit_set('value', 16, ORANGE, 11, 18)
 
     # align: 0 = left, 2 = right. zeros: keep leading zeros.
     def number(name, source, glyphs, x, y, digits, demo, align=0, zeros=True):
@@ -121,11 +121,11 @@ def main():
     date_row(screen, preview, images, WHITE)
 
     for name, source, y, digits, demo in (
-        ('heart', HEART, 271, 3, '85'),
-        ('steps', STEPS, 294, 5, '2112'),
-        ('calorie', CALORIE, 317, 4, '212'),
-        ('stand', STAND, 340, 2, '4'),
-        ('batt', BATTERY, 386, 3, '82'),
+        ('heart', HEART, 284, 3, '85'),
+        ('steps', STEPS, 305, 5, '2112'),
+        ('calorie', CALORIE, 326, 4, '212'),
+        ('stand', STAND, 347, 2, '4'),
+        ('batt', BATTERY, 389, 3, '82'),
     ):
         number(name, source, value, 176 - 11 * digits, y, digits, demo, align=2, zeros=False)
 
