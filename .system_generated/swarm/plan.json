@@ -1,0 +1,40 @@
+{
+  "goal": {
+    "title": "Fix Band-Nav Audit Findings",
+    "line": "Execute Phase 1-3 fixes cleanly across all areas."
+  },
+  "tasks": {
+    "android-auditor": "Fix Android core P0/P1/DRY findings",
+    "android-ui-auditor": "Fix Android UI perf, lifecycle, ProGuard, ViewBinding",
+    "ios-auditor": "Fix iOS security, crashes, concurrency, DRY, tests",
+    "band-tools-auditor": "Fix index.ux, sprite script, CI, docs, gitignore",
+    "verifier": "Verify diffs, compile checks, and regressions",
+    "monitor": "Watch swarm for stalls"
+  },
+  "threads": [
+    {
+      "id": "t-android",
+      "title": "Android Fixes",
+      "goal": "Harden Kotlin core, services, UI perf, and ProGuard.",
+      "tasks": ["android-auditor", "android-ui-auditor"]
+    },
+    {
+      "id": "t-ios",
+      "title": "iOS Fixes",
+      "goal": "Fix Keychain, crypto, bounds, concurrency, and DRY.",
+      "tasks": ["ios-auditor"]
+    },
+    {
+      "id": "t-band",
+      "title": "Band App & CI",
+      "goal": "Refactor index.ux, protect sprites, add CI and docs.",
+      "tasks": ["band-tools-auditor"]
+    },
+    {
+      "id": "t-verify",
+      "title": "Verification",
+      "goal": "Run available builds/checks and audit every diff.",
+      "tasks": ["verifier", "monitor"]
+    }
+  ]
+}
