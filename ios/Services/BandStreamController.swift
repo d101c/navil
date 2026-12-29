@@ -26,6 +26,8 @@ final class BandStreamController {
     private var lastRecordedLocation: CLLocation?
     private var wakeContinuation: CheckedContinuation<Void, Never>?
     private var pendingWake = false
+    private var lastTickDate: Date = .distantPast
+    private static let minTickInterval: TimeInterval = 0.4
 
     init(
         navEngine: NavigationEngine,
@@ -110,8 +112,14 @@ final class BandStreamController {
         }
     }
 
-    /// Wakes immediately on location, heading, step, or off-route updates; falls back to `streamIntervalNanoseconds`.
+    /// Wakes immediately on location, heading, step, or off-route updates, debounced by `minTickInterval`; falls back to `streamIntervalNanoseconds`.
     private func waitForNextWake() async {
+        if Task.isCancelled { return }
+        let sinceLastTick = Date().timeIntervalSince(lastTickDate)
+        if sinceLastTick < Self.minTickInterval {
+            let remaining = Self.minTickInterval - sinceLastTick
+            try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
+        }
         if pendingWake || Task.isCancelled {
             pendingWake = false
             return
@@ -139,6 +147,7 @@ final class BandStreamController {
     }
 
     private func tick() async {
+        lastTickDate = Date()
         if navEngine.isRecordingTrip,
            let loc = navEngine.userLocation,
            loc !== lastRecordedLocation {
@@ -330,11 +339,11 @@ final class BandStreamController {
         }
         if cueMeters <= longThreshold {
             lastShortVibrateKey = key
-            if step.maneuver != .arrive {
-                // GPS drift reports 1-2 km/h while standing still.
-                return navEngine.speedKmh >= NavilConstants.vibrateRepeatMinSpeedKmh ? "long" : nil
-            }
             if lastLongVibrateKey == key { return nil }
+            if step.maneuver != .arrive && navEngine.speedKmh < NavilConstants.vibrateRepeatMinSpeedKmh {
+                // GPS drift reports 1-2 km/h while standing still.
+                return nil
+            }
             lastLongVibrateKey = key
             return "long"
         }
@@ -355,14 +364,6 @@ final class BandStreamController {
         let feet = meters * 3.28084
         if feet >= 528 { return String(format: "%.1f mi", meters / 1609.344) }
         return "\(max(0, Int((feet / 10).rounded()) * 10)) ft"
-    }
-
-    private static func projectForward(
-        from origin: CLLocationCoordinate2D,
-        headingDegrees: CLLocationDirection,
-        distanceMeters: Double
-    ) -> CLLocationCoordinate2D {
-        GeoMath.projectForward(from: origin, headingDegrees: headingDegrees, distanceMeters: distanceMeters)
     }
 
     private func sendDarkMapIfNeeded() async {
@@ -387,14 +388,7 @@ final class BandStreamController {
         let isLandscape = currentOrientation == "landscape"
 
         let renderStartedAt = Date()
-        let leadMeters: Double = navEngine.speedKmh >= 3
-            ? min(20.0, max(0.0, (Double(navEngine.speedKmh) / 3.6) * 0.6))
-            : 0.0
-        let center = Self.projectForward(
-            from: loc.coordinate,
-            headingDegrees: heading,
-            distanceMeters: leadMeters
-        )
+        let center = (navEngine.predictedLocation ?? loc).coordinate
         let zoom = UserDefaults.standard.object(forKey: "band_map_zoom") as? Int ?? NavilConstants.bandMapZoomDefault
         let jpeg = await MapFrameRenderer.renderDarkSegmentMap(
             center: center,

@@ -9,13 +9,13 @@ class TurnVibrationPolicyTest {
     private val policy = TurnVibrationPolicy()
 
     @Test
-    fun buzzesShortOnceThenLongRepeatedly() {
+    fun buzzesShortOnceThenLongOnce() {
         assertEquals("", policy.resolve(65.0, "a", 20))
         assertEquals("short", policy.resolve(60.0, "a", 20))
         assertEquals("", policy.resolve(50.0, "a", 20))
         assertEquals("long", policy.resolve(40.0, "a", 20))
-        assertEquals("long", policy.resolve(25.0, "a", 20))
-        assertEquals("long", policy.resolve(12.0, "a", 20))
+        assertEquals("", policy.resolve(25.0, "a", 20))
+        assertEquals("", policy.resolve(12.0, "a", 20))
     }
 
     @Test
@@ -24,11 +24,11 @@ class TurnVibrationPolicyTest {
     }
 
     @Test
-    fun repeatingBuzzPausesWhileStopped() {
-        assertEquals("long", policy.resolve(25.0, "a", 20))
+    fun longBuzzWaitsUntilMovingThenLatches() {
         assertEquals("", policy.resolve(25.0, "a", 0))
         assertEquals("", policy.resolve(25.0, "a", 2))
         assertEquals("long", policy.resolve(25.0, "a", 3))
+        assertEquals("", policy.resolve(25.0, "a", 20))
     }
 
     @Test

@@ -78,6 +78,34 @@ final class NavigationEngine: NSObject, ObservableObject {
         return abs(loc.timestamp.timeIntervalSinceNow) <= 15
     }
 
+    /// Forward-projected location for turn countdowns and map centering; raw `userLocation` stays untouched for recording and rerouting.
+    var predictedLocation: CLLocation? {
+        guard let loc = userLocation else { return nil }
+        guard !isSimulating,
+              hasCourse,
+              let course = lastGpsCourse,
+              currentSpeedMs >= NavilConstants.lookaheadMinSpeedMs,
+              loc.horizontalAccuracy >= 0,
+              loc.horizontalAccuracy <= NavilConstants.lookaheadMaxAccuracyMeters else {
+            return loc
+        }
+        let leadMeters = min(currentSpeedMs * NavilConstants.lookaheadSeconds, NavilConstants.lookaheadMaxMeters)
+        let projected = GeoMath.projectForward(
+            from: loc.coordinate,
+            headingDegrees: course,
+            distanceMeters: leadMeters
+        )
+        return CLLocation(
+            coordinate: projected,
+            altitude: loc.altitude,
+            horizontalAccuracy: loc.horizontalAccuracy,
+            verticalAccuracy: loc.verticalAccuracy,
+            course: course,
+            speed: currentSpeedMs,
+            timestamp: loc.timestamp.addingTimeInterval(NavilConstants.lookaheadSeconds)
+        )
+    }
+
     var onStateChange: (() -> Void)?
 
     private var hasCourse = false
@@ -520,7 +548,8 @@ final class NavigationEngine: NSObject, ObservableObject {
             return
         }
 
-        if let here = userLocation, stepIndex < route.steps.count - 1 {
+        let navLocation = predictedLocation
+        if let here = navLocation, stepIndex < route.steps.count - 1 {
             let turn = location(of: route.steps[stepIndex])
             if isTurnPassed(turn, distance: here.distance(from: turn)) {
                 stepIndex += 1
@@ -529,7 +558,7 @@ final class NavigationEngine: NSObject, ObservableObject {
 
         let clampedIndex = min(stepIndex, route.steps.count - 1)
         let step = route.steps[clampedIndex]
-        let stepDistance = userLocation?.distance(from: location(of: step)) ?? step.distance
+        let stepDistance = navLocation?.distance(from: location(of: step)) ?? step.distance
         currentStep = NavStepInfo(
             maneuver: step.maneuver,
             distanceMeters: stepDistance,
@@ -551,7 +580,7 @@ final class NavigationEngine: NSObject, ObservableObject {
         let stepKey = "\(clampedIndex)_\(step.maneuver.velaKey)_\(step.streetName)"
         turnProgress = turnProgressPolicy.progress(stepKey: stepKey, remainingMeters: stepDistance)
 
-        if let here = userLocation?.coordinate {
+        if let here = navLocation?.coordinate {
             let remaining = route.remainingDistance(from: here)
             remainingDistanceMeters = remaining
             etaSeconds = route.estimatedRemainingSeconds(remainingMeters: remaining, mode: travelMode)

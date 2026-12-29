@@ -8,11 +8,12 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Short buzz once at <= 50 m, then a long buzz on every stream tick at <= 30 m until the turn is
- * passed, paused while stopped. Arrival buzzes long only once, since the rider stays there.
+ * Short buzz once at <= 50 m, then a long buzz once at <= 30 m (gated by minimum speed for
+ * non-arrival turns), re-armed when receding past [BandConstants.VIBRATE_REARM_METERS] or resetting.
  */
 class TurnVibrationPolicy {
     private var shortKey: String? = null
+    private var longKey: String? = null
     private var arrivalKey: String? = null
 
     /** Returns "long", "double", "triple", "short", or "" for no vibration. */
@@ -32,12 +33,15 @@ class TurnVibrationPolicy {
         if (cueMeters > rearmMeters) reset()
         if (cueMeters <= longThresholdMeters) {
             shortKey = turnKey
-            if (!isArrival) {
-                // GPS drift reports 1-2 km/h while standing still.
-                return if (speedKmh >= BandConstants.VIBRATE_REPEAT_MIN_SPEED_KMH) "long" else ""
+            if (isArrival) {
+                if (arrivalKey == turnKey) return ""
+                arrivalKey = turnKey
+                return "long"
             }
-            if (arrivalKey == turnKey) return ""
-            arrivalKey = turnKey
+            if (longKey == turnKey) return ""
+            // GPS drift reports 1-2 km/h while standing still.
+            if (speedKmh < BandConstants.VIBRATE_REPEAT_MIN_SPEED_KMH) return ""
+            longKey = turnKey
             return "long"
         }
         if (cueMeters <= shortThresholdMeters && shortKey != turnKey) {
@@ -55,6 +59,7 @@ class TurnVibrationPolicy {
 
     fun reset() {
         shortKey = null
+        longKey = null
         arrivalKey = null
     }
 }

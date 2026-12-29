@@ -92,6 +92,7 @@ data class RouteData(
 
 data class NavUiState(
     val location: GeoCoord? = null,
+    val predictedLocation: GeoCoord? = null,
     val speedKmh: Int = 0,
     val headingDegrees: Float = 0f,
     val isSearching: Boolean = false,

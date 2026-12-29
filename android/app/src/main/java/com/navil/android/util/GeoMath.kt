@@ -45,6 +45,18 @@ object GeoMath {
         return (Math.toDegrees(atan2(y, x)) + 360.0) % 360.0
     }
 
+    fun projectForward(origin: GeoCoord, headingDegrees: Double, distanceMeters: Double): GeoCoord {
+        if (distanceMeters <= 0.0) return origin
+        val bearing = Math.toRadians(headingDegrees)
+        val dLat = (distanceMeters * cos(bearing)) / EARTH_RADIUS_M
+        val cosLat = cos(Math.toRadians(origin.latitude)).coerceAtLeast(1e-6)
+        val dLon = (distanceMeters * sin(bearing)) / (EARTH_RADIUS_M * cosLat)
+        return GeoCoord(
+            latitude = origin.latitude + Math.toDegrees(dLat),
+            longitude = origin.longitude + Math.toDegrees(dLon)
+        )
+    }
+
     data class PolylineProjection(
         val segmentIndex: Int,
         val t: Double,

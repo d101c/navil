@@ -18,16 +18,20 @@ enum NavilConstants {
     /// Cues fire this much travel time early to cover the delay until the band updates.
     static let vibrateLeadSeconds = 2.0
     static let vibrateRearmMeters = 80.0
+    static let lookaheadSeconds = 1.0
+    static let lookaheadMinSpeedMs = 2.0
+    static let lookaheadMaxMeters = 18.0
+    static let lookaheadMaxAccuracyMeters = 25.0
     static let turnReachedMeters = 10.0
     static let turnNearbyMeters = 30.0
     static let turnPassedMarginMeters = 10.0
 
-    static let mapRefreshMeters = 3.0
+    static let mapRefreshMeters = 5.0
     // Every 360 bytes of JPEG add one 110 ms chunk to the upload.
     static let mapMaxBytes = 2_000
     static let mapRefreshHeadingDegrees = 10.0
     static let mapRefreshInterval: TimeInterval = 5.0
-    static let mapMinInterval: TimeInterval = 0.5
+    static let mapMinInterval: TimeInterval = 1.0
 
     static let streamIntervalNanoseconds: UInt64 = 800_000_000
 

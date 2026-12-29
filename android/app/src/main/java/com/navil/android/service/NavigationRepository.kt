@@ -510,11 +510,20 @@ class NavigationRepository(
         val route = current.activeRoute
         val acc = if (location.hasAccuracy()) location.accuracy else null
         val gpsOk = acc == null || acc <= GPS_OK_ACCURACY_M
+        val hasValidBearing = lastGpsBearing != null
+        val navCoord = computePredictedLocation(
+            raw = coord,
+            speedMs = currentSpeedMs,
+            hasValidBearing = hasValidBearing,
+            bearingDegrees = lastGpsBearing ?: 0f,
+            accuracyMeters = acc,
+            isSimulating = _isSimulating.value
+        )
 
         if (route != null && current.isNavigating) {
-            val step = resolveCurrentStep(route, coord)
+            val step = resolveCurrentStep(route, navCoord)
             val nextStep = resolveNextStep(route)
-            val proj = RouteProgressProjector.project(route, coord)
+            val proj = RouteProgressProjector.project(route, navCoord)
             val polyDist = if (route.geometry.size >= 2) {
                 OffRouteDetector.distanceToPolylineMeters(coord, route.geometry)
             } else {
@@ -527,6 +536,7 @@ class NavigationRepository(
             _state.update {
                 it.copy(
                     location = coord,
+                    predictedLocation = navCoord,
                     speedKmh = speedKmh,
                     headingDegrees = heading,
                     currentStep = step,
@@ -560,6 +570,7 @@ class NavigationRepository(
             _state.update {
                 it.copy(
                     location = coord,
+                    predictedLocation = navCoord,
                     speedKmh = speedKmh,
                     headingDegrees = heading,
                     currentStep = null,
@@ -574,6 +585,24 @@ class NavigationRepository(
                 )
             }
         }
+    }
+
+    private fun computePredictedLocation(
+        raw: GeoCoord,
+        speedMs: Float,
+        hasValidBearing: Boolean,
+        bearingDegrees: Float,
+        accuracyMeters: Float?,
+        isSimulating: Boolean
+    ): GeoCoord {
+        if (isSimulating || !hasValidBearing || speedMs < BandConstants.LOOKAHEAD_MIN_SPEED_MS) {
+            return raw
+        }
+        val acc = accuracyMeters ?: return raw
+        if (acc < 0f || acc > BandConstants.LOOKAHEAD_MAX_ACCURACY_METERS) return raw
+        val leadMeters = (speedMs * BandConstants.LOOKAHEAD_SECONDS)
+            .coerceAtMost(BandConstants.LOOKAHEAD_MAX_METERS)
+        return com.navil.android.util.GeoMath.projectForward(raw, bearingDegrees.toDouble(), leadMeters)
     }
 
     private fun triggerReroute(origin: GeoCoord, destination: PlaceResult) {

@@ -204,6 +204,19 @@ const PROGRESS_TRACK_PORTRAIT = 140
 const PROGRESS_TRACK_LAND = 298
 const RX_TIMEOUT_MS = 10000
 const MAX_MAP_B64_LEN = 16384
+const MAX_CHUNKS = 32
+const MAX_MSG_LEN = 24576
+const MAX_STREET_LEN = 64
+const MAX_STATUS_LEN = 48
+const MAX_CALLER_LEN = 48
+const MAX_CALL_APP_LEN = 32
+const VIB_COOLDOWN_MS = 500
+const VIB_LONG_COOLDOWN_MS = 2000
+
+function clampStr(val, maxLen) {
+  if (typeof val !== 'string') return ''
+  return val.length > maxLen ? val.slice(0, maxLen) : val
+}
 
 const D_W = 40
 const S_W = 32
@@ -388,8 +401,13 @@ export default {
     this._rxId = -1
     this._rxTotal = 0
     this._rxGot = 0
+    this._rxLen = 0
     this._rxParts = []
     this._rxStartedAt = 0
+    this._vibTimers = []
+    this._lastVibAt = 0
+    this._lastLongVibAt = 0
+    this._conn = null
     this._mapWriting = false
     this._mapWriteStartedAt = 0
     this._mapWriteToken = 0
@@ -421,6 +439,7 @@ export default {
     this.purgeMapFiles()
 
     const conn = interconnect.instance()
+    this._conn = conn
     conn.onmessage = (event) => this.handleMessage(event)
     conn.onopen = () => {
       if (this.isIdle) {
@@ -438,7 +457,16 @@ export default {
   handleMessage(event) {
     let msg = null
     try {
-      msg = (typeof event.data === 'string') ? JSON.parse(event.data) : event.data
+      if (typeof event.data === 'string') {
+        if (event.data.length > MAX_MSG_LEN) {
+          this._pStatus = 'Msg too big'
+          if (!this._isLandscape && this.status !== 'Msg too big') this.status = 'Msg too big'
+          return
+        }
+        msg = JSON.parse(event.data)
+      } else {
+        msg = event.data
+      }
     } catch (e) {
       this._pStatus = 'Bad JSON'
       if (!this._isLandscape && this.status !== 'Bad JSON') this.status = 'Bad JSON'
@@ -468,8 +496,8 @@ export default {
   handleCall(msg) {
     if (msg.state === 'ringing') {
       this.clearCallTimer()
-      this.callCaller = (typeof msg.caller === 'string' && msg.caller.length > 0) ? msg.caller : 'Incoming Call'
-      this.callApp = (typeof msg.app === 'string' && msg.app.length > 0) ? msg.app : 'Phone'
+      this.callCaller = (typeof msg.caller === 'string' && msg.caller.length > 0) ? clampStr(msg.caller, MAX_CALLER_LEN) : 'Incoming Call'
+      this.callApp = (typeof msg.app === 'string' && msg.app.length > 0) ? clampStr(msg.app, MAX_CALL_APP_LEN) : 'Phone'
       this.showCall = true
       if (this._appShown) this.setScreenKeepOn(true)
       this.playVibration('double')
@@ -482,6 +510,7 @@ export default {
   },
   handleIdle(msg) {
     this.clearPeekTimer()
+    this.clearVibTimers()
     this._serverSleep = false
     if (this.isSleeping) this.isSleeping = false
     if (this._appShown) this.setScreenKeepOn(true)
@@ -583,7 +612,7 @@ export default {
       this.distSprites = toSprites(this.distance, 'd', D_W, D_H)
     }
     if (msg.street !== undefined) {
-      const nextStreet = (typeof msg.street === 'string' && msg.street !== 'Waiting for phone...') ? msg.street : ''
+      const nextStreet = (typeof msg.street === 'string' && msg.street !== 'Waiting for phone...') ? clampStr(msg.street, MAX_STREET_LEN) : ''
       this._pStreet = nextStreet
       if (this.showPortrait && nextStreet !== this.street) {
         this.street = nextStreet
@@ -666,7 +695,7 @@ export default {
     }
     this.syncProgressBars(arrowsOnlyChanged)
     if (msg.statusText !== undefined) {
-      const nextStatus = (typeof msg.statusText === 'string' && msg.statusText.length > 0) ? msg.statusText : 'Live'
+      const nextStatus = (typeof msg.statusText === 'string' && msg.statusText.length > 0) ? clampStr(msg.statusText, MAX_STATUS_LEN) : 'Live'
       this._lastNavStatus = nextStatus
       if (this._pStatus !== nextStatus && !this._pStatus.startsWith('FE:') && !this._pStatus.startsWith('CE:')) {
         this._pStatus = nextStatus
@@ -694,18 +723,20 @@ export default {
     this._rxId = -1
     this._rxTotal = 0
     this._rxGot = 0
+    this._rxLen = 0
     this._rxParts = []
     this._rxStartedAt = 0
   },
   handleChunkBegin(msg) {
     const total = (typeof msg.n === 'number' && isFinite(msg.n)) ? Math.floor(msg.n) : 0
-    if (total <= 0) {
+    if (total <= 0 || total > MAX_CHUNKS) {
       this.resetRx()
       return
     }
     this._rxId = msg.id
     this._rxTotal = total
     this._rxGot = 0
+    this._rxLen = 0
     this._rxParts = []
     this._rxStartedAt = Date.now()
   },
@@ -719,13 +750,22 @@ export default {
     if (typeof idx !== 'number' || !isFinite(idx) || Math.floor(idx) !== idx || idx < 0 || idx >= this._rxTotal) {
       return
     }
-    if (this._rxParts[idx] === undefined) this._rxGot++
-    this._rxParts[idx] = (typeof msg.d === 'string') ? msg.d : ''
+    const part = (typeof msg.d === 'string') ? msg.d : ''
+    const prev = this._rxParts[idx]
+    if (prev === undefined) this._rxGot++
+    const nextLen = this._rxLen + part.length - (prev ? prev.length : 0)
+    if (nextLen > MAX_MAP_B64_LEN) {
+      this.resetRx()
+      return
+    }
+    this._rxLen = nextLen
+    this._rxParts[idx] = part
     if (this._rxGot === this._rxTotal) {
       const parts = this._rxParts
       this._rxParts = []
       this._rxTotal = 0
       this._rxGot = 0
+      this._rxLen = 0
       this._rxStartedAt = 0
       this.saveMap(msg.id, parts)
     }
@@ -778,8 +818,13 @@ export default {
         uri: uri,
         buffer: decodeBase64ToUint8(b64),
         success: () => {
-          // Ignore late callbacks from a timed-out or idle-reset write.
-          if (token !== this._mapWriteToken) return
+          // Delete orphaned file and ignore late callbacks from a timed-out or idle-reset write.
+          if (token !== this._mapWriteToken) {
+            if (uri !== this.mapSrc && uri !== this._prevMapUri) {
+              try { file.delete({ uri: uri }) } catch (e) {}
+            }
+            return
+          }
           if (id !== this._rxId || this.isIdle) {
             try { file.delete({ uri: uri }) } catch (e) {}
             finishWrite()
@@ -818,18 +863,45 @@ export default {
       finishWrite()
     }
   },
+  clearVibTimers() {
+    if (!this._vibTimers || this._vibTimers.length === 0) return
+    for (let i = 0; i < this._vibTimers.length; i++) {
+      clearTimeout(this._vibTimers[i])
+    }
+    this._vibTimers = []
+  },
+  safeVibrate(mode) {
+    try {
+      vibrator.vibrate({ mode: mode })
+    } catch (e) {}
+  },
   playVibration(mode) {
+    const now = Date.now()
     if (mode === 'long') {
-      vibrator.vibrate({ mode: 'long' })
+      if (now - this._lastLongVibAt < VIB_LONG_COOLDOWN_MS) return
+      if (now - this._lastVibAt < VIB_COOLDOWN_MS) return
+      this._lastLongVibAt = now
+      this._lastVibAt = now
+      this.clearVibTimers()
+      this.safeVibrate('long')
     } else if (mode === 'double') {
-      vibrator.vibrate({ mode: 'short' })
-      setTimeout(() => vibrator.vibrate({ mode: 'short' }), 180)
+      if (now - this._lastVibAt < VIB_COOLDOWN_MS) return
+      this._lastVibAt = now
+      this.clearVibTimers()
+      this.safeVibrate('short')
+      this._vibTimers.push(setTimeout(() => this.safeVibrate('short'), 180))
     } else if (mode === 'triple') {
-      vibrator.vibrate({ mode: 'short' })
-      setTimeout(() => vibrator.vibrate({ mode: 'short' }), 160)
-      setTimeout(() => vibrator.vibrate({ mode: 'short' }), 320)
+      if (now - this._lastVibAt < VIB_COOLDOWN_MS) return
+      this._lastVibAt = now
+      this.clearVibTimers()
+      this.safeVibrate('short')
+      this._vibTimers.push(setTimeout(() => this.safeVibrate('short'), 160))
+      this._vibTimers.push(setTimeout(() => this.safeVibrate('short'), 320))
     } else {
-      vibrator.vibrate({ mode: 'short' })
+      if (now - this._lastVibAt < VIB_COOLDOWN_MS) return
+      this._lastVibAt = now
+      this.clearVibTimers()
+      this.safeVibrate('short')
     }
   },
   sendCommand(action) {
@@ -954,6 +1026,15 @@ export default {
     }
     this.clearPeekTimer()
     this.clearCallTimer()
+    this.clearVibTimers()
+    if (this._conn) {
+      try {
+        this._conn.onmessage = null
+        this._conn.onopen = null
+        this._conn.onclose = null
+      } catch (e) {}
+      this._conn = null
+    }
     this.setScreenKeepOn(false, true)
     this.purgeMapFiles()
   },

@@ -337,6 +337,7 @@ class BandNavApplication : Application() {
                         )
                         suspend fun sendMap() = sendDarkMapIfNeeded(
                             center = state.location,
+                            renderCenter = state.predictedLocation ?: state.location,
                             headingDegrees = state.headingDegrees,
                             route = state.activeRoute,
                             maneuver = navStep.maneuver.name,
@@ -462,6 +463,7 @@ class BandNavApplication : Application() {
      */
     private suspend fun sendDarkMapIfNeeded(
         center: GeoCoord?,
+        renderCenter: GeoCoord? = center,
         headingDegrees: Float,
         route: com.navil.android.model.RouteData?,
         maneuver: String,
@@ -478,7 +480,7 @@ class BandNavApplication : Application() {
         val missingTiles = mutableListOf<Triple<Int, Int, Int>>()
         val frame = kotlinx.coroutines.withContext(Dispatchers.IO) {
             MapFrameRenderer.renderDarkSegmentMap(
-                center = center,
+                center = renderCenter ?: center,
                 headingDegrees = headingDegrees,
                 route = route,
                 landscape = isLandscape,

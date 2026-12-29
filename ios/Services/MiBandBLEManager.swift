@@ -55,7 +55,11 @@ final class MiBandBLEManager: NSObject, ObservableObject {
     private var charTx5F: CBCharacteristic?
 
     private var rxBuffer = Data()
+    private static let maxRxBufferBytes = 64 * 1024
+    private static let maxWriteQueueFrames = 48
+    private static let maxReconnectBackoffSeconds: Double = 30.0
     private var loggedMaxWriteLength = false
+    private var reconnectAttempt = 0
     private struct QueuedFrame {
         let isPriority: Bool
         var chunks: [Data]
@@ -439,6 +443,15 @@ final class MiBandBLEManager: NSObject, ObservableObject {
             offset = end
         }
         guard !chunks.isEmpty else { return }
+        while writeQueue.count >= Self.maxWriteQueueFrames {
+            if let dropIdx = writeQueue.firstIndex(where: { !$0.isPriority && !$0.started }) {
+                writeQueue.remove(at: dropIdx)
+            } else if let dropIdx = writeQueue.firstIndex(where: { !$0.started }) {
+                writeQueue.remove(at: dropIdx)
+            } else {
+                break
+            }
+        }
         let frame = QueuedFrame(isPriority: highPriority, chunks: chunks)
         if highPriority, let insertIdx = writeQueue.firstIndex(where: { !$0.isPriority && !$0.started }) {
             writeQueue.insert(frame, at: insertIdx)
@@ -736,6 +749,7 @@ extension MiBandBLEManager: CBCentralManagerDelegate {
     nonisolated func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         Task { @MainActor in
             guard peripheral === activePeripheral else { return }
+            reconnectAttempt = 0
             stopScan()
             watchHandshake(peripheral)
             connectedDeviceName = peripheral.name ?? "Xiaomi Band"
@@ -771,7 +785,19 @@ extension MiBandBLEManager: CBCentralManagerDelegate {
             resetLink()
             connectionStatus = "Band Disconnected"
             // A pending connect never times out and also completes while the app is in the background.
-            if centralManager.state == .poweredOn { connect(peripheral: peripheral) }
+            if centralManager.state == .poweredOn {
+                let delaySeconds = min(Self.maxReconnectBackoffSeconds, pow(2.0, Double(reconnectAttempt)))
+                reconnectAttempt = min(reconnectAttempt + 1, 6)
+                appendLog("Reconnecting in \(Int(delaySeconds))s...")
+                reconnectTask?.cancel()
+                reconnectTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: UInt64(delaySeconds * 1_000_000_000))
+                    guard !Task.isCancelled, let self,
+                          self.activePeripheral === peripheral,
+                          self.centralManager.state == .poweredOn else { return }
+                    self.connect(peripheral: peripheral)
+                }
+            }
         }
     }
 }
@@ -828,6 +854,9 @@ extension MiBandBLEManager: CBPeripheralDelegate {
             rxBuffer.append(chunk)
             let result = MiWearProtocol.parseFrames(from: rxBuffer)
             rxBuffer = result.remainder
+            if rxBuffer.count > Self.maxRxBufferBytes {
+                rxBuffer = Data(rxBuffer.suffix(Self.maxRxBufferBytes))
+            }
             for frame in result.frames {
                 handleIncomingFrame(frame)
             }
